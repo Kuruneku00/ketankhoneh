@@ -11,6 +11,9 @@ interface ProfileDao {
     @Query("SELECT * FROM user_profiles WHERE id = :id")
     suspend fun getById(id: Long): UserProfileEntity?
 
+    @Query("SELECT * FROM user_profiles WHERE LOWER(TRIM(displayName)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun findByDisplayName(name: String): UserProfileEntity?
+
     @Insert
     suspend fun insert(profile: UserProfileEntity): Long
 
@@ -67,6 +70,12 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE profileId = :profileId AND isbn = :isbn LIMIT 1")
     suspend fun findDuplicateByIsbn(profileId: Long, isbn: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE profileId = :profileId AND pdfContentHash = :hash AND pdfContentHash != '' LIMIT 1")
+    suspend fun findDuplicateByPdfHash(profileId: Long, hash: String): BookEntity?
+
+    @Query("SELECT COALESCE(SUM(pdfFileSizeBytes), 0) FROM books WHERE profileId = :profileId AND format = 'PDF'")
+    fun observePdfStorageBytes(profileId: Long): Flow<Long>
 
     @Query("SELECT * FROM books WHERE profileId = :profileId AND (title LIKE '%' || :query || '%' OR author LIKE '%' || :query || '%' OR genre LIKE '%' || :query || '%')")
     suspend fun searchBooks(profileId: Long, query: String): List<BookEntity>

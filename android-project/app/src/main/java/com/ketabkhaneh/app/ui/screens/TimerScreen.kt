@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -20,6 +22,7 @@ import com.ketabkhaneh.app.core.PersianDigits
 import com.ketabkhaneh.app.database.BookEntity
 import com.ketabkhaneh.app.designsystem.EditorialCard
 import com.ketabkhaneh.app.designsystem.LocalKetabkhanehColors
+import com.ketabkhaneh.app.designsystem.LocalReadingWorldConfig
 import com.ketabkhaneh.app.settings.AppPreferences
 import com.ketabkhaneh.app.ui.TimerUiState
 
@@ -37,12 +40,13 @@ fun TimerScreen(
     onDismissConfirmation: () -> Unit
 ) {
     val c = LocalKetabkhanehColors.current
+    val worldConfig = LocalReadingWorldConfig.current
     val selectedBook = books.firstOrNull { it.id == timerState.selectedBookId }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(horizontal = 20.dp)
             .padding(bottom = 84.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -50,12 +54,19 @@ fun TimerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 18.dp),
+                .padding(top = 18.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Outlined.Timer, contentDescription = null, tint = c.primaryGold)
-            Text("تایمر مطالعه", style = MaterialTheme.typography.headlineMedium, color = c.primaryText)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("تایمر مطالعه", style = MaterialTheme.typography.headlineMedium, color = c.primaryText)
+                Text(
+                    "${worldConfig.world.titleFa} · ${worldConfig.effectiveTimeLabelFa}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.secondaryText
+                )
+            }
             IconButton(onClick = { onTogglePomodoro(!timerState.isPomodoro) }) {
                 Icon(Icons.Outlined.Tune, contentDescription = "حالت پومودورو", tint = c.secondaryText)
             }
@@ -63,15 +74,26 @@ fun TimerScreen(
 
         Spacer(Modifier.weight(0.5f))
 
-        // Circular Timer Dial
+        // Circular Timer Dial with world-coordinated radial aura
         Box(
             modifier = Modifier
-                .size(230.dp)
+                .size(238.dp)
                 .clip(CircleShape)
-                .background(c.surface)
-                .border(4.dp, c.primaryGold, CircleShape),
+                .background(
+                    Brush.radialGradient(
+                        listOf(worldConfig.ambientGlowColor.copy(alpha = 0.22f), Color.Transparent)
+                    )
+                ),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .size(226.dp)
+                    .clip(CircleShape)
+                    .background(c.surface)
+                    .border(4.dp, c.primaryGold, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
                     imageVector = Icons.Outlined.AutoStories,
@@ -86,11 +108,12 @@ fun TimerScreen(
                     fontWeight = FontWeight.Bold,
                     color = c.primaryText
                 )
-                Text(
-                    text = if (timerState.isPomodoro) "پومودورو ۲۵ دقیقه‌ای" else "دقیقه : ثانیه",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.secondaryText
-                )
+                    Text(
+                        text = if (timerState.isPomodoro) "پومودورو ۲۵ دقیقه‌ای" else "دقیقه : ثانیه",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.secondaryText
+                    )
+                }
             }
         }
 
@@ -219,6 +242,9 @@ private fun SessionConfirmationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
+        titleContentColor = c.primaryText,
+        textContentColor = c.secondaryText,
+        tonalElevation = 0.dp,
         title = { Text("تایید و ذخیره جلسه مطالعه") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

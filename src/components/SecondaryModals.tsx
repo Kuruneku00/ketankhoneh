@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Upload, Sparkles, Search, FolderCode } from 'lucide-react';
+import { X, Upload, Sparkles, Search, User, FileText, Trash2, BookOpen, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
 import { BookFormat, GoalType, NoteType } from '../types';
+import { formatBytesFa, inspectAndHashPdfFile, savePdfBlob } from '../utils/pdfStorage';
 
 export const AddBookModal: React.FC<{
   onClose: () => void;
@@ -47,7 +48,7 @@ export const AddBookModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl"
@@ -196,7 +197,7 @@ export const CreateNoteModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl"
@@ -208,28 +209,39 @@ export const CreateNoteModal: React.FC<{
           </button>
         </div>
         <div className="space-y-3 text-sm">
-          <div className="grid grid-cols-2 gap-2">
+          <div
+            role="tablist"
+            aria-label="نوع یادداشت"
+            className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1"
+          >
             {(
               [
-                ['personal_note', 'یادداشت شخصی'],
-                ['favorite_quotation', 'نقل‌قول محبوب'],
-                ['idea_reflection', 'ایده و برداشت'],
-                ['review', 'نقد و بررسی'],
+                ['personal_note', 'یادداشت', 'یادداشت شخصی'],
+                ['favorite_quotation', 'نقل‌قول', 'نقل‌قول محبوب'],
+                ['idea_reflection', 'ایده', 'ایده و برداشت'],
+                ['review', 'نقد', 'نقد و بررسی'],
               ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setType(k)}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium ${
-                  type === k
-                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([k, label, fullLabel]) => {
+              const isSelected = type === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  aria-label={fullLabel}
+                  title={fullLabel}
+                  onClick={() => setType(k)}
+                  className={`flex h-9 items-center justify-center rounded-lg px-1 text-[11px] font-medium transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--accent-gold)] font-semibold text-[var(--bg-canvas)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70'
+                  }`}
+                >
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
           </div>
           <textarea
             required
@@ -278,34 +290,109 @@ export const CreateNoteModal: React.FC<{
 };
 
 export const CreateProfileModal: React.FC<{
+  mode?: 'create' | 'edit';
+  initialProfile?: {
+    displayName: string;
+    nickname: string;
+    style: 'magical' | 'modern';
+    avatarDataUrl?: string;
+  };
+  existingNames?: string[];
   onClose: () => void;
-  onSave: (displayName: string, nickname: string, style: 'magical' | 'modern') => void;
-}> = ({ onClose, onSave }) => {
-  const [displayName, setDisplayName] = useState('');
-  const [nickname, setNickname] = useState('');
-  const [style, setStyle] = useState<'magical' | 'modern'>('magical');
+  onSave: (
+    displayName: string,
+    nickname: string,
+    style: 'magical' | 'modern',
+    avatarDataUrl?: string
+  ) => void;
+}> = ({ mode = 'create', initialProfile, existingNames = [], onClose, onSave }) => {
+  const [displayName, setDisplayName] = useState(initialProfile?.displayName ?? '');
+  const [nickname, setNickname] = useState(initialProfile?.nickname ?? '');
+  const [style, setStyle] = useState<'magical' | 'modern'>(initialProfile?.style ?? 'magical');
+  const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(initialProfile?.avatarDataUrl);
+  const [error, setError] = useState<string | null>(null);
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarDataUrl(reader.result);
+        setError(null);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = displayName.trim();
+    if (trimmed.length < 2) {
+      setError('نام نمایشی باید حداقل ۲ کاراکتر باشد.');
+      return;
+    }
+    const isDuplicate = existingNames.some(
+      (n) =>
+        n.trim().toLowerCase() === trimmed.toLowerCase() &&
+        (mode === 'create' || n.trim().toLowerCase() !== initialProfile?.displayName.trim().toLowerCase())
+    );
+    if (isDuplicate) {
+      setError('پروفایلی با این نام نمایشی از قبل وجود دارد.');
+      return;
+    }
+    onSave(trimmed, nickname.trim(), style, avatarDataUrl);
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!displayName.trim()) return;
-          onSave(displayName.trim(), nickname.trim(), style);
-        }}
+        onSubmit={handleSubmit}
         className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-[var(--text-primary)]">ساخت پروفایل شخصی</h3>
+          <h3 className="text-lg font-bold text-[var(--text-primary)]">
+            {mode === 'edit' ? 'ویرایش پروفایل' : 'ساخت پروفایل شخصی'}
+          </h3>
           <button type="button" onClick={onClose} className="rounded-xl p-2 text-[var(--text-secondary)]" aria-label="بستن">
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        <div className="mb-4 flex flex-col items-center gap-2">
+          <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-[var(--accent-gold)]/70 bg-[var(--bg-elevated)]">
+            {avatarDataUrl ? (
+              <img src={avatarDataUrl} alt="تصویر پروفایل" className="h-full w-full object-cover" />
+            ) : (
+              <User className="h-9 w-9 text-[var(--accent-gold)]" />
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="cursor-pointer rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--accent-gold)] hover:border-[var(--accent-gold)]">
+              <span>{avatarDataUrl ? 'تغییر عکس' : 'انتخاب عکس پروفایل'}</span>
+              <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+            </label>
+            {avatarDataUrl && (
+              <button
+                type="button"
+                onClick={() => setAvatarDataUrl(undefined)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] px-3 py-1.5 text-xs text-[var(--accent-danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>حذف عکس</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="space-y-3 text-sm">
           <input
             required
             value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
+            onChange={(e) => {
+              setDisplayName(e.target.value);
+              setError(null);
+            }}
             placeholder="نام نمایشی *"
             className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2.5 text-[var(--text-primary)] outline-none focus:border-[var(--accent-gold)]"
           />
@@ -315,30 +402,50 @@ export const CreateProfileModal: React.FC<{
             placeholder="لقب یا شعار مطالعه (اختیاری)"
             className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2.5 text-[var(--text-primary)] outline-none"
           />
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setStyle('magical')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-medium ${
-                style === 'magical'
-                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              }`}
-            >
-              نمای جادویی (جلد چرمی)
-            </button>
-            <button
-              type="button"
-              onClick={() => setStyle('modern')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-medium ${
-                style === 'modern'
-                  ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              }`}
-            >
-              نمای مدرن (مینیمال)
-            </button>
+          <div className="space-y-1.5 pt-1">
+            <div className="text-xs text-[var(--text-secondary)]">ظاهر پروفایل (مستقل از پوسته روشن/تاریک)</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setStyle('magical')}
+                aria-pressed={style === 'magical'}
+                className={`rounded-xl border p-2.5 text-right transition-colors ${
+                  style === 'magical'
+                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)]/15 text-[var(--text-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                }`}
+              >
+                <div className="mb-1 flex items-center justify-between">
+                  <BookOpen className="h-4 w-4 text-[var(--accent-gold)]" />
+                  {style === 'magical' && <CheckCircle2 className="h-4 w-4 text-[var(--accent-gold)]" />}
+                </div>
+                <div className={`text-xs font-semibold ${style === 'magical' ? 'text-[var(--accent-gold)]' : ''}`}>
+                  نمای جادویی (جلد چرمی)
+                </div>
+                <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">قاب دوتایی و شیرازه کلاسیک</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStyle('modern')}
+                aria-pressed={style === 'modern'}
+                className={`rounded-xl border p-2.5 text-right transition-colors ${
+                  style === 'modern'
+                    ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)]/15 text-[var(--text-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                }`}
+              >
+                <div className="mb-1 flex items-center justify-between">
+                  <SlidersHorizontal className="h-4 w-4 text-[var(--accent-gold)]" />
+                  {style === 'modern' && <CheckCircle2 className="h-4 w-4 text-[var(--accent-gold)]" />}
+                </div>
+                <div className={`text-xs font-semibold ${style === 'modern' ? 'text-[var(--accent-gold)]' : ''}`}>
+                  نمای مدرن (مینیمال)
+                </div>
+                <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">چیدمان مینیمال و خطوط ساده</div>
+              </button>
+            </div>
           </div>
+          {error && <p className="text-xs text-[var(--accent-danger)]">{error}</p>}
         </div>
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-xl px-4 py-2 text-sm text-[var(--text-secondary)]">
@@ -349,7 +456,193 @@ export const CreateProfileModal: React.FC<{
             disabled={!displayName.trim()}
             className="rounded-xl bg-[var(--accent-gold)] px-5 py-2 text-sm font-semibold text-[var(--bg-canvas)] disabled:opacity-40"
           >
-            ایجاد پروفایل
+            {mode === 'edit' ? 'ذخیره تغییرات' : 'ایجاد پروفایل'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+export const ImportPdfModal: React.FC<{
+  persianDigits: boolean;
+  existingPdfHashes: string[];
+  onClose: () => void;
+  onImport: (data: {
+    title: string;
+    author: string;
+    genre: string;
+    totalPages: number;
+    coverDataUrl?: string;
+    pdfStorageKey: string;
+    pdfFileName: string;
+    pdfFileSizeBytes: number;
+    pdfHash: string;
+  }) => void;
+}> = ({ persianDigits, existingPdfHashes, onClose, onImport }) => {
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [pdfHash, setPdfHash] = useState('');
+  const [estimatedPages, setEstimatedPages] = useState(1);
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [genre, setGenre] = useState('');
+  const [coverDataUrl, setCoverDataUrl] = useState<string | undefined>(undefined);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const check = await inspectAndHashPdfFile(file);
+      if (!check.isValid) {
+        setError(check.error || 'فایل انتخاب‌شده معتبر نیست.');
+        setSelectedFile(null);
+        setIsProcessing(false);
+        return;
+      }
+      if (existingPdfHashes.includes(check.hash)) {
+        setError('این فایل PDF قبلاً به کتابخانه شما اضافه شده است.');
+        setSelectedFile(null);
+        setIsProcessing(false);
+        return;
+      }
+      setSelectedFile(file);
+      setPdfHash(check.hash);
+      setEstimatedPages(check.estimatedPages);
+      if (!title.trim()) {
+        setTitle(file.name.replace(/\.pdf$/i, '').trim());
+      }
+    } catch {
+      setError('خطا در خواندن فایل PDF انتخاب‌شده.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setCoverDataUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile || !title.trim()) {
+      setError('ابتدا یک فایل PDF معتبر انتخاب کرده و عنوان کتاب را وارد کنید.');
+      return;
+    }
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const storageKey = `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      await savePdfBlob(storageKey, selectedFile);
+      onImport({
+        title: title.trim(),
+        author: author.trim(),
+        genre: genre.trim(),
+        totalPages: estimatedPages,
+        coverDataUrl,
+        pdfStorageKey: storageKey,
+        pdfFileName: selectedFile.name,
+        pdfFileSizeBytes: selectedFile.size,
+        pdfHash,
+      });
+    } catch {
+      setError('ذخیره فایل PDF در حافظه مرورگر ممکن نشد.');
+      setIsProcessing(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-lg font-bold text-[var(--text-primary)]">وارد کردن کتاب PDF</h3>
+          <button type="button" onClick={onClose} className="rounded-xl p-2 text-[var(--text-secondary)]" aria-label="بستن">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="space-y-3 text-sm">
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--accent-gold)]/60 bg-[var(--bg-elevated)] px-4 py-3 text-xs hover:border-[var(--accent-gold)]">
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              <FileText className="h-5 w-5 shrink-0 text-[var(--accent-gold)]" />
+              <div className="truncate">
+                <div className="truncate font-medium text-[var(--text-primary)]">
+                  {selectedFile ? selectedFile.name : 'انتخاب فایل PDF از دستگاه'}
+                </div>
+                {selectedFile && (
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    حجم: {formatBytesFa(selectedFile.size, persianDigits)} · {estimatedPages} صفحه
+                  </div>
+                )}
+              </div>
+            </div>
+            <span className="shrink-0 rounded-lg bg-[var(--accent-gold)]/15 px-2.5 py-1 text-[var(--accent-gold)]">
+              انتخاب فایل
+            </span>
+            <input type="file" accept="application/pdf,.pdf" onChange={handleFileSelect} className="hidden" />
+          </label>
+
+          <input
+            required
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setError(null);
+            }}
+            placeholder="عنوان کتاب *"
+            className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2.5 text-[var(--text-primary)] outline-none focus:border-[var(--accent-gold)]"
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              value={author}
+              onChange={(e) => setAuthor(e.target.value)}
+              placeholder="نویسنده (اختیاری)"
+              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[var(--text-primary)] outline-none"
+            />
+            <input
+              value={genre}
+              onChange={(e) => setGenre(e.target.value)}
+              placeholder="ژانر / موضوع"
+              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[var(--text-primary)] outline-none"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-gold)]">
+            <Upload className="h-4 w-4 text-[var(--accent-gold)]" />
+            <span>{coverDataUrl ? 'تصویر جلد انتخاب شد' : 'انتخاب تصویر جلد (اختیاری)'}</span>
+            <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
+          </label>
+
+          {error && <p className="text-xs text-[var(--accent-danger)]">{error}</p>}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={isProcessing}
+            onClick={onClose}
+            className="rounded-xl px-4 py-2 text-sm text-[var(--text-secondary)]"
+          >
+            انصراف
+          </button>
+          <button
+            type="submit"
+            disabled={isProcessing || !selectedFile || !title.trim()}
+            className="rounded-xl bg-[var(--accent-gold)] px-5 py-2 text-sm font-semibold text-[var(--bg-canvas)] disabled:opacity-40"
+          >
+            {isProcessing ? 'در حال پردازش...' : 'وارد کردن کتاب'}
           </button>
         </div>
       </form>
@@ -366,7 +659,7 @@ export const CreateGoalModal: React.FC<{
   const [target, setTarget] = useState('20');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -423,57 +716,6 @@ export const CreateGoalModal: React.FC<{
   );
 };
 
-export const AndroidProjectModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const modules = [
-    ['gradle/libs.versions.toml & build.gradle.kts', 'تنظیمات Gradle، Compose BOM، Room 2.6.1، DataStore، WorkManager، CameraX و MLKit'],
-    ['app/src/main/java/com/ketabkhaneh/app/database/', '۱۴ جدول Room با کلیدهای خارجی ایزوله برای هر پروفایل و صفر داده اولیه'],
-    ['app/src/main/java/com/ketabkhaneh/app/core/', 'تقویم جلالی آفلاین، شمارنده‌های فارسی، ماشین‌حساب آمار واقعی و KetabkhanehRepository'],
-    ['app/src/main/java/com/ketabkhaneh/app/designsystem/', 'پوسته Dark Academia و Light Parchment، فونت وزیرمتن و چیدمان کامل RTL'],
-    ['app/src/main/java/com/ketabkhaneh/app/ui/', 'صفحات Jetpack Compose: خانه، کتابخانه، تایمر و پومودورو، دفترچه، پروفایل، آمار، اهداف و اورلیوس'],
-    ['app/src/main/java/com/ketabkhaneh/app/security & backup/', 'رمزنگاری AES-GCM پشتیبان JSON، قفل پین SHA-256 و BiometricPrompt'],
-    ['app/src/test/java/com/ketabkhaneh/app/', 'تست‌های واحد JUnit برای اعتبارسنجی آمار صفر، تقویم جلالی و جستجوی زبان طبیعی'],
-  ];
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <FolderCode className="h-5 w-5 text-[var(--accent-gold)]" />
-            <h3 className="text-lg font-bold text-[var(--text-primary)]">پروژه بومی اندروید (Kotlin + Jetpack Compose)</h3>
-          </div>
-          <button onClick={onClose} className="rounded-xl p-2 text-[var(--text-secondary)]" aria-label="بستن">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <p className="mb-4 text-sm leading-7 text-[var(--text-secondary)]">
-          سورس کامل اپلیکیشن بومی اندروید در مسیر <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--accent-gold)]" dir="ltr">/android-project</code> ذخیره شده است و آماده باز شدن در Android Studio و خروجی گرفتن به صورت APK و AAB است.
-        </p>
-
-        <div className="space-y-2.5">
-          {modules.map(([path, desc]) => (
-            <div key={path} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5">
-              <div className="font-mono text-xs text-[var(--accent-gold)]" dir="ltr">
-                {path}
-              </div>
-              <div className="mt-1 text-xs leading-6 text-[var(--text-primary)]">{desc}</div>
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
-          <div className="mb-2 text-xs font-semibold text-[var(--accent-gold)]">دستورهای ساخت در Android Studio / Gradle:</div>
-          <pre dir="ltr" className="overflow-x-auto text-xs leading-6 text-[var(--text-primary)]">
-{`./gradlew testDebugUnitTest
-./gradlew assembleDebug
-./gradlew bundleRelease`}
-          </pre>
-        </div>
-      </div>
-    </div>
-  );
-};
 
 export const SearchAndAureliusIconRow: React.FC<{
   onSearch: () => void;

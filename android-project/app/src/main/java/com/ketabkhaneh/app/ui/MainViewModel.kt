@@ -4,11 +4,14 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ketabkhaneh.app.audio.AmbientAudioManager
 import com.ketabkhaneh.app.aurelius.AureliusOfflineEngine
 import com.ketabkhaneh.app.backup.*
 import com.ketabkhaneh.app.core.*
 import com.ketabkhaneh.app.database.*
 import com.ketabkhaneh.app.library.CoverImageStorage
+import com.ketabkhaneh.app.library.PdfFileStorage
+import com.ketabkhaneh.app.library.PdfMetadataInspection
 import com.ketabkhaneh.app.search.OfflineSearchEngine
 import com.ketabkhaneh.app.search.SearchResultsBundle
 import com.ketabkhaneh.app.settings.AppPreferences
@@ -35,10 +38,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = KetabkhanehRepository(db)
     val prefsStore = AppPreferencesDataStore(application)
     val coverStorage = CoverImageStorage(application)
+    val pdfStorage = PdfFileStorage(application)
     val backupManager = BackupManager(application)
+    private val audioManager = AmbientAudioManager(application)
 
-    val preferences: StateFlow<AppPreferences> = prefsStore.preferencesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
+    private val _ambientAudioPlaying = MutableStateFlow(false)
+    private val _isForeground = MutableStateFlow(true)
+    private val _systemReducedOrBatterySave = MutableStateFlow(false)
+    private val _environmentTimePhase = MutableStateFlow(EnvironmentTimeResolver.currentPhase())
+    private val _pageTurnTrigger = MutableStateFlow(0)
+    private val _sleepTimerMinutes = MutableStateFlow(0)
+    private val _sleepTimerRemainingSeconds = MutableStateFlow(0L)
+    val sleepTimerMinutes: StateFlow<Int> = _sleepTimerMinutes.asStateFlow()
+    val sleepTimerRemainingSeconds: StateFlow<Long> = _sleepTimerRemainingSeconds.asStateFlow()
+    val pageTurnTrigger: StateFlow<Int> = _pageTurnTrigger.asStateFlow()
+    val systemReducedOrBatterySave: StateFlow<Boolean> = _systemReducedOrBatterySave.asStateFlow()
+    val environmentTimePhase: StateFlow<EnvironmentTimePhase> = _environmentTimePhase.asStateFlow()
+    private var sleepTimerJob: Job? = null
+
+    val preferences: StateFlow<AppPreferences> = combine(
+        prefsStore.preferencesFlow,
+        _ambientAudioPlaying
+    ) { stored, playing ->
+        stored.copy(ambientAudioPlaying = playing)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
+
+    init {
+        viewModelScope.launch {
+            prefsStore.setEnvironmentTimePhase(_environmentTimePhase.value)
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                refreshEnvironmentTime()
+            }
+        }
+        viewModelScope.launch {
+            combine(preferences, _isForeground) { prefs, fg -> prefs to fg }
+                .collect { (prefs, fg) ->
+                    audioManager.syncState(
+                        isPlaying = prefs.ambientAudioPlaying,
+                        isMuted = prefs.ambientAudioMuted,
+                        isForeground = fg,
+                        masterVolume = prefs.ambientMasterVolume,
+                        enabledMap = prefs.soundChannelEnabled,
+                        volumeMap = prefs.soundChannelVolume
+                    )
+                }
+        }
+    }
 
     val profiles: StateFlow<List<UserProfileEntity>> = repository.observeProfiles()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -56,6 +104,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val books: StateFlow<List<BookEntity>> = activeProfileId.flatMapLatest { pid ->
         if (pid == null) flowOf(emptyList()) else repository.observeBooks(pid)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pdfStorageBytes: StateFlow<Long> = activeProfileId.flatMapLatest { pid ->
+        if (pid == null) flowOf(0L) else repository.observePdfStorageBytes(pid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val sessions: StateFlow<List<ReadingSessionEntity>> = activeProfileId.flatMapLatest { pid ->
         if (pid == null) flowOf(emptyList()) else repository.observeSessions(pid)
@@ -123,11 +175,190 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsStore.setOnboardingCompleted(true) }
     }
 
-    fun createProfile(name: String, nickname: String, style: ProfilePresentationStyle) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            val id = repository.createProfile(name, nickname, style)
+    fun selectReadingWorld(world: ReadingWorld) {
+        viewModelScope.launch { prefsStore.setReadingWorldWithPreset(world) }
+    }
+
+    fun setAnimationIntensity(intensity: AnimationIntensity) {
+        viewModelScope.launch { prefsStore.setAnimationIntensity(intensity) }
+    }
+
+    fun setWorldAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setWorldAnimationsEnabled(enabled) }
+    }
+
+    fun setParticlesEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setParticlesEnabled(enabled) }
+    }
+
+    fun setLightingEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setLightingEffectsEnabled(enabled) }
+    }
+
+    fun setRainIntensity(intensity: Float) {
+        viewModelScope.launch { prefsStore.setRainIntensity(intensity) }
+    }
+
+    fun setRainLightningEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setRainLightningEnabled(enabled) }
+    }
+
+    fun triggerPageTurnEffect() {
+        _pageTurnTrigger.update { it + 1 }
+    }
+
+    fun setSystemReducedOrBatterySave(constrained: Boolean) {
+        _systemReducedOrBatterySave.value = constrained
+    }
+
+    fun refreshEnvironmentTime() {
+        val next = EnvironmentTimeResolver.currentPhase()
+        if (_environmentTimePhase.value != next) {
+            _environmentTimePhase.value = next
+            viewModelScope.launch { prefsStore.setEnvironmentTimePhase(next) }
+        }
+    }
+
+    fun setAmbientAudioPlaying(playing: Boolean) {
+        _ambientAudioPlaying.value = playing
+        if (!playing && _sleepTimerRemainingSeconds.value > 0L) {
+            sleepTimerJob?.cancel()
+            _sleepTimerMinutes.value = 0
+            _sleepTimerRemainingSeconds.value = 0L
+        }
+    }
+
+    fun toggleAmbientAudioPlaying() {
+        setAmbientAudioPlaying(!_ambientAudioPlaying.value)
+    }
+
+    fun toggleAmbientAudioMuted() {
+        val next = !preferences.value.ambientAudioMuted
+        viewModelScope.launch { prefsStore.setAmbientMuted(next) }
+    }
+
+    fun setAmbientMasterVolume(volume: Float) {
+        viewModelScope.launch { prefsStore.setAmbientMasterVolume(volume) }
+    }
+
+    fun setSoundChannelEnabled(soundId: AmbientSoundId, enabled: Boolean) {
+        val world = preferences.value.readingWorld
+        viewModelScope.launch { prefsStore.setSoundChannelEnabled(world, soundId, enabled) }
+    }
+
+    fun setSoundChannelVolume(soundId: AmbientSoundId, volume: Float) {
+        val world = preferences.value.readingWorld
+        viewModelScope.launch { prefsStore.setSoundChannelVolume(world, soundId, volume) }
+    }
+
+    fun setAmbientSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _sleepTimerMinutes.value = 0
+            _sleepTimerRemainingSeconds.value = 0L
+            return
+        }
+        _sleepTimerMinutes.value = minutes
+        _sleepTimerRemainingSeconds.value = minutes * 60L
+        if (!_ambientAudioPlaying.value) {
+            _ambientAudioPlaying.value = true
+        }
+        sleepTimerJob = viewModelScope.launch {
+            while (_sleepTimerRemainingSeconds.value > 0L) {
+                delay(1000L)
+                _sleepTimerRemainingSeconds.update { (it - 1L).coerceAtLeast(0L) }
+            }
+            _ambientAudioPlaying.value = false
+            _sleepTimerMinutes.value = 0
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        _isForeground.value = foreground
+    }
+
+    override fun onCleared() {
+        sleepTimerJob?.cancel()
+        audioManager.releaseAll()
+        super.onCleared()
+    }
+
+    suspend fun createProfileValidated(
+        name: String,
+        nickname: String,
+        style: ProfilePresentationStyle,
+        avatarUri: Uri?
+    ): Result<Long> {
+        val savedAvatar = avatarUri?.let { coverStorage.saveProfileAvatar(it) }
+        val result = repository.createProfile(
+            displayName = name,
+            nickname = nickname,
+            style = style,
+            avatarPath = savedAvatar
+        )
+        if (result.isSuccess) {
+            val id = result.getOrThrow()
             prefsStore.setActiveProfile(id)
+        } else {
+            coverStorage.deleteAvatar(savedAvatar)
+        }
+        return result
+    }
+
+    suspend fun updateProfileValidated(
+        profile: UserProfileEntity,
+        newName: String,
+        newNickname: String,
+        newStyle: ProfilePresentationStyle,
+        newAvatarUri: Uri?,
+        removeAvatar: Boolean
+    ): Result<Unit> {
+        var finalAvatarPath = profile.avatarPath
+        if (removeAvatar) {
+            coverStorage.deleteAvatar(profile.avatarPath)
+            finalAvatarPath = null
+        } else if (newAvatarUri != null) {
+            val saved = coverStorage.saveProfileAvatar(newAvatarUri)
+            if (saved != null) {
+                coverStorage.deleteAvatar(profile.avatarPath)
+                finalAvatarPath = saved
+            }
+        }
+        return repository.updateProfile(
+            profile.copy(
+                displayName = newName,
+                nickname = newNickname,
+                presentationStyle = newStyle,
+                avatarPath = finalAvatarPath
+            )
+        )
+    }
+
+    fun updateActiveProfilePhoto(uri: Uri?) {
+        val profile = activeProfile.value ?: return
+        viewModelScope.launch {
+            if (uri == null) {
+                coverStorage.deleteAvatar(profile.avatarPath)
+                repository.updateProfile(profile.copy(avatarPath = null))
+            } else {
+                val saved = coverStorage.saveProfileAvatar(uri) ?: return@launch
+                coverStorage.deleteAvatar(profile.avatarPath)
+                repository.updateProfile(profile.copy(avatarPath = saved))
+            }
+        }
+    }
+
+    fun deleteProfile(profile: UserProfileEntity) {
+        viewModelScope.launch {
+            val profileBooks = books.value.filter { it.profileId == profile.id }
+            profileBooks.forEach {
+                coverStorage.deleteCover(it.coverPath)
+                pdfStorage.deleteInternalPdf(it.pdfFilePath)
+            }
+            coverStorage.deleteAvatar(profile.avatarPath)
+            repository.deleteProfile(profile)
+            val remaining = profiles.value.filter { it.id != profile.id }
+            prefsStore.setActiveProfile(remaining.firstOrNull()?.id)
         }
     }
 
@@ -136,7 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun requireOrCreateProfileAndLibrary(): Pair<Long, Long> {
-        var profile = activeProfile.value
+        val profile = activeProfile.value
         val pid = profile?.id ?: repository.ensureDefaultProfileForAction("خواننده").also {
             prefsStore.setActiveProfile(it)
         }
@@ -177,6 +408,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun inspectPdfUri(uri: Uri): Result<PdfMetadataInspection> {
+        return pdfStorage.inspectSelectedUri(uri)
+    }
+
+    suspend fun importPdfBook(
+        pdfUri: Uri,
+        originalFileName: String,
+        title: String,
+        author: String,
+        genre: String,
+        coverUri: Uri?
+    ): Result<Long> {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("عنوان کتاب نمی‌تواند خالی باشد."))
+        }
+        val (pid, lid) = requireOrCreateProfileAndLibrary()
+        val importResult = pdfStorage.importPdfToPrivateStorage(pdfUri, originalFileName)
+            .getOrElse { return Result.failure(it) }
+
+        val duplicate = repository.findDuplicateByPdfHash(pid, importResult.contentHash)
+        if (duplicate != null) {
+            pdfStorage.deleteInternalPdf(importResult.internalFilePath)
+            return Result.failure(IllegalStateException("این فایل PDF قبلاً با عنوان «${duplicate.title}» به کتابخانه اضافه شده است."))
+        }
+
+        val savedCover = coverUri?.let { coverStorage.saveCompressedCover(it) }
+        val id = repository.addBook(
+            BookEntity(
+                profileId = pid,
+                libraryId = lid,
+                title = cleanTitle,
+                author = author.trim(),
+                genre = genre.trim(),
+                format = BookFormat.PDF,
+                totalPages = importResult.totalPages,
+                currentPage = 0,
+                coverPath = savedCover,
+                pdfFilePath = importResult.internalFilePath,
+                pdfFileSizeBytes = importResult.sizeBytes,
+                pdfOriginalFileName = importResult.originalFileName,
+                pdfContentHash = importResult.contentHash,
+                status = ReadingStatus.NOT_STARTED
+            )
+        )
+        return Result.success(id)
+    }
+
+    fun savePdfProgress(book: BookEntity, pageOneBased: Int, scrollOffset: Float, sessionSeconds: Long) {
+        viewModelScope.launch {
+            repository.updatePdfProgress(book, pageOneBased, scrollOffset, sessionSeconds)
+        }
+    }
+
     fun updateBookStatus(book: BookEntity, status: ReadingStatus) {
         viewModelScope.launch {
             repository.updateBook(
@@ -192,6 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteBook(book: BookEntity) {
         viewModelScope.launch {
             coverStorage.deleteCover(book.coverPath)
+            pdfStorage.deleteInternalPdf(book.pdfFilePath)
             repository.deleteBook(book)
         }
     }

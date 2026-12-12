@@ -23,17 +23,23 @@ class KetabkhanehRepository(private val db: KetabkhanehDatabase) {
         displayName: String,
         nickname: String = "",
         style: ProfilePresentationStyle = ProfilePresentationStyle.MAGICAL,
+        avatarPath: String? = null,
         accentHex: String = "#C6A15B"
-    ): Long {
+    ): Result<Long> = runCatching {
+        val cleanName = displayName.trim()
+        require(cleanName.length >= 2) { "نام نمایشی باید حداقل ۲ حرف داشته باشد." }
+        val existing = profileDao.findByDisplayName(cleanName)
+        require(existing == null) { "پروفایلی با نام «$cleanName» از قبل وجود دارد." }
+
         val profileId = profileDao.insert(
             UserProfileEntity(
-                displayName = displayName.trim(),
+                displayName = cleanName,
                 nickname = nickname.trim(),
+                avatarPath = avatarPath,
                 presentationStyle = style,
                 accentHex = accentHex
             )
         )
-        // Create the user's primary personal library container when they create their profile
         libraryDao.insert(
             LibraryEntity(
                 profileId = profileId,
@@ -41,12 +47,29 @@ class KetabkhanehRepository(private val db: KetabkhanehDatabase) {
                 description = "مجموعه اصلی کتاب‌های شما"
             )
         )
-        return profileId
+        profileId
+    }
+
+    suspend fun updateProfile(profile: UserProfileEntity): Result<Unit> = runCatching {
+        val cleanName = profile.displayName.trim()
+        require(cleanName.length >= 2) { "نام نمایشی باید حداقل ۲ حرف داشته باشد." }
+        val existing = profileDao.findByDisplayName(cleanName)
+        require(existing == null || existing.id == profile.id) {
+            "پروفایل دیگری با نام «$cleanName» وجود دارد."
+        }
+        profileDao.update(profile.copy(displayName = cleanName, nickname = profile.nickname.trim()))
+    }
+
+    suspend fun deleteProfile(profile: UserProfileEntity): Result<Unit> = runCatching {
+        profileDao.delete(profile)
     }
 
     suspend fun ensureDefaultProfileForAction(defaultName: String = "خواننده"): Long {
         // Only invoked if user explicitly adds content before manually creating a profile
-        return createProfile(displayName = defaultName)
+        return createProfile(displayName = defaultName).getOrElse {
+            val suffix = (System.currentTimeMillis() % 1000).toInt()
+            createProfile(displayName = "$defaultName $suffix").getOrThrow()
+        }
     }
 
     fun observeLibraries(profileId: Long): Flow<List<LibraryEntity>> = libraryDao.observeLibraries(profileId)
@@ -54,10 +77,16 @@ class KetabkhanehRepository(private val db: KetabkhanehDatabase) {
 
     fun observeBooks(profileId: Long): Flow<List<BookEntity>> = bookDao.observeBooksForProfile(profileId)
     fun observeBook(bookId: Long): Flow<BookEntity?> = bookDao.observeBook(bookId)
+    fun observePdfStorageBytes(profileId: Long): Flow<Long> = bookDao.observePdfStorageBytes(profileId)
 
     suspend fun findDuplicateByIsbn(profileId: Long, isbn: String): BookEntity? {
         if (isbn.isBlank()) return null
         return bookDao.findDuplicateByIsbn(profileId, isbn.trim())
+    }
+
+    suspend fun findDuplicateByPdfHash(profileId: Long, hash: String): BookEntity? {
+        if (hash.isBlank()) return null
+        return bookDao.findDuplicateByPdfHash(profileId, hash)
     }
 
     suspend fun addBook(book: BookEntity): Long {
@@ -75,6 +104,44 @@ class KetabkhanehRepository(private val db: KetabkhanehDatabase) {
 
     suspend fun updateBook(book: BookEntity) {
         bookDao.update(book.copy(updatedAt = System.currentTimeMillis()))
+        evaluateAchievements(book.profileId)
+    }
+
+    suspend fun updatePdfProgress(
+        book: BookEntity,
+        newPage: Int,
+        scrollOffset: Float,
+        sessionSeconds: Long
+    ) {
+        val clampedPage = if (book.totalPages > 0) newPage.coerceIn(1, book.totalPages) else newPage.coerceAtLeast(1)
+        val completed = book.totalPages > 0 && clampedPage >= book.totalPages
+        val pagesDelta = (clampedPage - book.currentPage).coerceAtLeast(0)
+        val now = System.currentTimeMillis()
+        bookDao.update(
+            book.copy(
+                currentPage = clampedPage,
+                pdfScrollOffset = scrollOffset,
+                status = if (completed) ReadingStatus.COMPLETED else ReadingStatus.CURRENTLY_READING,
+                startedAt = book.startedAt ?: now,
+                completedAt = if (completed) now else book.completedAt,
+                updatedAt = now
+            )
+        )
+        if (sessionSeconds >= 10L || pagesDelta > 0) {
+            val minutes = ((sessionSeconds + 59) / 60).toInt().coerceAtLeast(if (sessionSeconds > 0) 1 else 0)
+            sessionDao.insert(
+                ReadingSessionEntity(
+                    profileId = book.profileId,
+                    bookId = book.id,
+                    bookTitleSnapshot = book.title,
+                    pagesRead = pagesDelta,
+                    durationMinutes = minutes,
+                    durationSeconds = sessionSeconds,
+                    wasPomodoro = false,
+                    note = "مطالعه فایل PDF"
+                )
+            )
+        }
         evaluateAchievements(book.profileId)
     }
 

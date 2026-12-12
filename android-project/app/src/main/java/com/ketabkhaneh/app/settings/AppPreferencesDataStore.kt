@@ -4,9 +4,14 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.ketabkhaneh.app.database.AmbientSoundId
+import com.ketabkhaneh.app.database.AnimationIntensity
 import com.ketabkhaneh.app.database.AppThemeMode
 import com.ketabkhaneh.app.database.AureliusMode
 import com.ketabkhaneh.app.database.AureliusPersonality
+import com.ketabkhaneh.app.database.EnvironmentTimePhase
+import com.ketabkhaneh.app.database.ReadingWorld
+import com.ketabkhaneh.app.designsystem.ReadingWorldCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -14,6 +19,19 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class AppPreferences(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val readingWorld: ReadingWorld = ReadingWorld.MAGICAL_LIBRARY,
+    val lastEnvironmentTimePhase: EnvironmentTimePhase = EnvironmentTimePhase.NIGHT,
+    val animationIntensity: AnimationIntensity = AnimationIntensity.FULL,
+    val worldAnimationsEnabled: Boolean = true,
+    val particlesEnabled: Boolean = true,
+    val lightingEffectsEnabled: Boolean = true,
+    val rainIntensity: Float = 0.72f,
+    val rainLightningEnabled: Boolean = false,
+    val ambientAudioPlaying: Boolean = false,
+    val ambientAudioMuted: Boolean = false,
+    val ambientMasterVolume: Float = 0.7f,
+    val soundChannelEnabled: Map<AmbientSoundId, Boolean> = defaultEnabledMapFor(ReadingWorld.MAGICAL_LIBRARY),
+    val soundChannelVolume: Map<AmbientSoundId, Float> = defaultVolumeMapFor(ReadingWorld.MAGICAL_LIBRARY),
     val usePersianDigits: Boolean = true,
     val use24HourClock: Boolean = true,
     val fontScale: Float = 1.0f,
@@ -35,10 +53,32 @@ data class AppPreferences(
     val hiddenHomeSectionsCsv: String = ""
 )
 
+fun defaultEnabledMapFor(world: ReadingWorld): Map<AmbientSoundId, Boolean> {
+    val preset = ReadingWorldCatalog.defaultSoundscapeFor(world).associateBy { it.soundId }
+    return AmbientSoundId.entries.associateWith { id -> preset[id]?.enabledByDefault ?: false }
+}
+
+fun defaultVolumeMapFor(world: ReadingWorld): Map<AmbientSoundId, Float> {
+    val preset = ReadingWorldCatalog.defaultSoundscapeFor(world).associateBy { it.soundId }
+    return AmbientSoundId.entries.associateWith { id -> preset[id]?.defaultVolume ?: 0.25f }
+}
+
 class AppPreferencesDataStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val READING_WORLD = stringPreferencesKey("reading_world")
+        val LAST_ENV_TIME_PHASE = stringPreferencesKey("last_env_time_phase")
+        val ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
+        val WORLD_ANIMATIONS = booleanPreferencesKey("world_animations_enabled")
+        val PARTICLES_ENABLED = booleanPreferencesKey("particles_enabled")
+        val LIGHTING_EFFECTS_ENABLED = booleanPreferencesKey("lighting_effects_enabled")
+        val RAIN_INTENSITY = floatPreferencesKey("rain_intensity")
+        val RAIN_LIGHTNING = booleanPreferencesKey("rain_lightning_enabled")
+        val AMBIENT_MUTED = booleanPreferencesKey("ambient_audio_muted")
+        val AMBIENT_MASTER_VOLUME = floatPreferencesKey("ambient_master_volume")
+        val SOUND_CHANNEL_ENABLED = stringPreferencesKey("sound_channel_enabled_csv")
+        val SOUND_CHANNEL_VOLUME = stringPreferencesKey("sound_channel_volume_csv")
         val PERSIAN_DIGITS = booleanPreferencesKey("persian_digits")
         val CLOCK_24H = booleanPreferencesKey("clock_24h")
         val FONT_SCALE = floatPreferencesKey("font_scale")
@@ -61,8 +101,37 @@ class AppPreferencesDataStore(private val context: Context) {
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
+        val world = runCatching {
+            ReadingWorld.valueOf(prefs[Keys.READING_WORLD] ?: ReadingWorld.MAGICAL_LIBRARY.name)
+        }.getOrDefault(ReadingWorld.MAGICAL_LIBRARY)
+
+        val legacyAnimations = prefs[Keys.WORLD_ANIMATIONS] ?: true
+        val intensity = runCatching {
+            AnimationIntensity.valueOf(
+                prefs[Keys.ANIMATION_INTENSITY]
+                    ?: if (legacyAnimations) AnimationIntensity.FULL.name else AnimationIntensity.OFF.name
+            )
+        }.getOrDefault(if (legacyAnimations) AnimationIntensity.FULL else AnimationIntensity.OFF)
+
+        val envTimePhase = runCatching {
+            EnvironmentTimePhase.valueOf(prefs[Keys.LAST_ENV_TIME_PHASE] ?: EnvironmentTimePhase.NIGHT.name)
+        }.getOrDefault(EnvironmentTimePhase.NIGHT)
+
         AppPreferences(
             themeMode = runCatching { AppThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "DARK") }.getOrDefault(AppThemeMode.DARK),
+            readingWorld = world,
+            lastEnvironmentTimePhase = envTimePhase,
+            animationIntensity = intensity,
+            worldAnimationsEnabled = intensity != AnimationIntensity.OFF,
+            particlesEnabled = prefs[Keys.PARTICLES_ENABLED] ?: true,
+            lightingEffectsEnabled = prefs[Keys.LIGHTING_EFFECTS_ENABLED] ?: true,
+            rainIntensity = (prefs[Keys.RAIN_INTENSITY] ?: 0.72f).coerceIn(0.25f, 1.0f),
+            rainLightningEnabled = prefs[Keys.RAIN_LIGHTNING] ?: false,
+            ambientAudioPlaying = false,
+            ambientAudioMuted = prefs[Keys.AMBIENT_MUTED] ?: false,
+            ambientMasterVolume = (prefs[Keys.AMBIENT_MASTER_VOLUME] ?: 0.7f).coerceIn(0f, 1f),
+            soundChannelEnabled = decodeEnabledMap(prefs[Keys.SOUND_CHANNEL_ENABLED], world),
+            soundChannelVolume = decodeVolumeMap(prefs[Keys.SOUND_CHANNEL_VOLUME], world),
             usePersianDigits = prefs[Keys.PERSIAN_DIGITS] ?: true,
             use24HourClock = prefs[Keys.CLOCK_24H] ?: true,
             fontScale = prefs[Keys.FONT_SCALE] ?: 1.0f,
@@ -87,6 +156,71 @@ class AppPreferencesDataStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setReadingWorldWithPreset(world: ReadingWorld) {
+        val enabledMap = defaultEnabledMapFor(world)
+        val volumeMap = defaultVolumeMapFor(world)
+        context.dataStore.edit {
+            it[Keys.READING_WORLD] = world.name
+            it[Keys.SOUND_CHANNEL_ENABLED] = encodeEnabledMap(enabledMap)
+            it[Keys.SOUND_CHANNEL_VOLUME] = encodeVolumeMap(volumeMap)
+        }
+    }
+
+    suspend fun setEnvironmentTimePhase(phase: EnvironmentTimePhase) {
+        context.dataStore.edit { it[Keys.LAST_ENV_TIME_PHASE] = phase.name }
+    }
+
+    suspend fun setAnimationIntensity(intensity: AnimationIntensity) {
+        context.dataStore.edit {
+            it[Keys.ANIMATION_INTENSITY] = intensity.name
+            it[Keys.WORLD_ANIMATIONS] = intensity != AnimationIntensity.OFF
+        }
+    }
+
+    suspend fun setWorldAnimationsEnabled(enabled: Boolean) {
+        setAnimationIntensity(if (enabled) AnimationIntensity.FULL else AnimationIntensity.OFF)
+    }
+
+    suspend fun setParticlesEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PARTICLES_ENABLED] = enabled }
+    }
+
+    suspend fun setLightingEffectsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIGHTING_EFFECTS_ENABLED] = enabled }
+    }
+
+    suspend fun setRainIntensity(intensity: Float) {
+        context.dataStore.edit { it[Keys.RAIN_INTENSITY] = intensity.coerceIn(0.25f, 1.0f) }
+    }
+
+    suspend fun setRainLightningEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RAIN_LIGHTNING] = enabled }
+    }
+
+    suspend fun setAmbientMuted(muted: Boolean) {
+        context.dataStore.edit { it[Keys.AMBIENT_MUTED] = muted }
+    }
+
+    suspend fun setAmbientMasterVolume(volume: Float) {
+        context.dataStore.edit { it[Keys.AMBIENT_MASTER_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setSoundChannelEnabled(world: ReadingWorld, soundId: AmbientSoundId, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = decodeEnabledMap(prefs[Keys.SOUND_CHANNEL_ENABLED], world).toMutableMap()
+            current[soundId] = enabled
+            prefs[Keys.SOUND_CHANNEL_ENABLED] = encodeEnabledMap(current)
+        }
+    }
+
+    suspend fun setSoundChannelVolume(world: ReadingWorld, soundId: AmbientSoundId, volume: Float) {
+        context.dataStore.edit { prefs ->
+            val current = decodeVolumeMap(prefs[Keys.SOUND_CHANNEL_VOLUME], world).toMutableMap()
+            current[soundId] = volume.coerceIn(0f, 1f)
+            prefs[Keys.SOUND_CHANNEL_VOLUME] = encodeVolumeMap(current)
+        }
     }
 
     suspend fun setPersianDigits(enabled: Boolean) {
@@ -144,4 +278,38 @@ class AppPreferencesDataStore(private val context: Context) {
     suspend fun setReducedMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
     }
+
+    private fun encodeEnabledMap(map: Map<AmbientSoundId, Boolean>): String =
+        AmbientSoundId.entries.joinToString(",") { id -> "${id.name}=${if (map[id] == true) 1 else 0}" }
+
+    private fun decodeEnabledMap(raw: String?, fallbackWorld: ReadingWorld): Map<AmbientSoundId, Boolean> {
+        val base = defaultEnabledMapFor(fallbackWorld).toMutableMap()
+        if (raw.isNullOrBlank()) return base
+        raw.split(",").forEach { token ->
+            val parts = token.split("=")
+            if (parts.size == 2) {
+                val id = runCatching { AmbientSoundId.valueOf(parts[0].trim()) }.getOrNull() ?: return@forEach
+                base[id] = parts[1].trim() == "1"
+            }
+        }
+        return base
+    }
+
+    private fun encodeVolumeMap(map: Map<AmbientSoundId, Float>): String =
+        AmbientSoundId.entries.joinToString(",") { id -> "${id.name}=${((map[id] ?: 0.25f) * 100f).toInt()}" }
+
+    private fun decodeVolumeMap(raw: String?, fallbackWorld: ReadingWorld): Map<AmbientSoundId, Float> {
+        val base = defaultVolumeMapFor(fallbackWorld).toMutableMap()
+        if (raw.isNullOrBlank()) return base
+        raw.split(",").forEach { token ->
+            val parts = token.split("=")
+            if (parts.size == 2) {
+                val id = runCatching { AmbientSoundId.valueOf(parts[0].trim()) }.getOrNull() ?: return@forEach
+                val pct = parts[1].trim().toIntOrNull() ?: return@forEach
+                base[id] = (pct / 100f).coerceIn(0f, 1f)
+            }
+        }
+        return base
+    }
 }
+

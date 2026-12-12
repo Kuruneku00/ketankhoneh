@@ -8,7 +8,7 @@ import {
   Clock,
   Download,
   Edit3,
-  FolderCode,
+  FileText,
   Home,
   Library,
   Moon,
@@ -26,32 +26,61 @@ import {
   User,
   UserPlus,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
+  AmbientSoundId,
+  AnimationIntensity,
   AppState,
   BookItem,
+  EnvironmentTimePhase,
   GoalItem,
   NavTab,
   NoteItem,
   NoteType,
   ReadingSession,
   ReadingStatus,
+  ReadingWorldId,
   UserProfile,
 } from './types';
 import { formatClock, formatDurationFa, formatJalaliDate, toPersianDigits } from './utils/persian';
+import { deletePdfBlob, formatBytesFa, loadPdfBlob } from './utils/pdfStorage';
 import { EmptyShelfArmchairArt, OpenBookWindowArt, QuillAndInkArt } from './components/EmptyIllustrations';
+import { HeroAtmosphereOverlay, ReadingWorldBackdrop } from './components/ReadingWorldBackdrop';
+import { resolveEnvironmentTimePhase } from './utils/environmentTime';
+import {
+  AMBIENT_SOUNDS,
+  READING_WORLDS,
+  applyWorldCssVars,
+  buildDefaultSoundChannelStates,
+  resolveWorldConfig,
+} from './utils/readingWorlds';
+import { ambientAudioEngine } from './utils/ambientAudioEngine';
 import {
   AddBookModal,
-  AndroidProjectModal,
   CreateGoalModal,
   CreateNoteModal,
   CreateProfileModal,
+  ImportPdfModal,
 } from './components/SecondaryModals';
 
 const STORAGE_KEY = 'ketabkhaneh_production_state_v1';
 
+const DEFAULT_CHANNEL_STATES = buildDefaultSoundChannelStates('magical');
+
 const INITIAL_EMPTY_STATE: AppState = {
   theme: 'dark',
+  readingWorld: 'magical',
+  animationIntensity: 'full',
+  worldAnimationsEnabled: true,
+  particlesEnabled: true,
+  lightingEffectsEnabled: true,
+  rainIntensity: 0.72,
+  rainLightningEnabled: false,
+  ambientMasterVolume: 0.75,
+  ambientMuted: false,
+  soundChannelEnabled: DEFAULT_CHANNEL_STATES.enabled,
+  soundChannelVolume: DEFAULT_CHANNEL_STATES.volume,
   persianDigits: true,
   fontScale: 1,
   profiles: [],
@@ -68,9 +97,44 @@ function loadInitialState(): AppState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_EMPTY_STATE;
     const parsed = JSON.parse(raw) as Partial<AppState>;
+    const theme = parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : 'dark';
+    const worldId: ReadingWorldId =
+      parsed.readingWorld && ['magical', 'rainy', 'classic', 'observatory'].includes(parsed.readingWorld)
+        ? parsed.readingWorld
+        : 'magical';
+    const worldDefaults = buildDefaultSoundChannelStates(worldId);
+    const legacyAnim = typeof parsed.worldAnimationsEnabled === 'boolean' ? parsed.worldAnimationsEnabled : true;
+    const intensity: AnimationIntensity =
+      parsed.animationIntensity && ['off', 'subtle', 'full'].includes(parsed.animationIntensity)
+        ? parsed.animationIntensity
+        : legacyAnim
+          ? 'full'
+          : 'off';
     return {
       ...INITIAL_EMPTY_STATE,
       ...parsed,
+      theme,
+      readingWorld: worldId,
+      animationIntensity: intensity,
+      worldAnimationsEnabled: intensity !== 'off',
+      particlesEnabled: typeof parsed.particlesEnabled === 'boolean' ? parsed.particlesEnabled : true,
+      lightingEffectsEnabled: typeof parsed.lightingEffectsEnabled === 'boolean' ? parsed.lightingEffectsEnabled : true,
+      rainIntensity:
+        typeof parsed.rainIntensity === 'number' ? Math.max(0.25, Math.min(1, parsed.rainIntensity)) : 0.72,
+      rainLightningEnabled: typeof parsed.rainLightningEnabled === 'boolean' ? parsed.rainLightningEnabled : false,
+      ambientMasterVolume:
+        typeof parsed.ambientMasterVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.ambientMasterVolume))
+          : INITIAL_EMPTY_STATE.ambientMasterVolume,
+      ambientMuted: typeof parsed.ambientMuted === 'boolean' ? parsed.ambientMuted : false,
+      soundChannelEnabled: {
+        ...worldDefaults.enabled,
+        ...(parsed.soundChannelEnabled ?? {}),
+      },
+      soundChannelVolume: {
+        ...worldDefaults.volume,
+        ...(parsed.soundChannelVolume ?? {}),
+      },
       profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
       books: Array.isArray(parsed.books) ? parsed.books : [],
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
@@ -91,7 +155,8 @@ type SecondaryView =
   | 'search'
   | 'aurelius'
   | 'reading_room'
-  | 'book_detail';
+  | 'book_detail'
+  | 'pdf_reader';
 
 const STATUS_LABELS: Record<ReadingStatus, string> = {
   not_started: 'شروع نشده',
@@ -114,15 +179,25 @@ export default function App() {
   const [secondaryView, setSecondaryView] = useState<SecondaryView>(null);
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Confirmations
   const [showAddBook, setShowAddBook] = useState(false);
+  const [showImportPdf, setShowImportPdf] = useState(false);
   const [showCreateNote, setShowCreateNote] = useState(false);
   const [showCreateProfile, setShowCreateProfile] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<UserProfile | null>(null);
+  const [confirmDeleteProfile, setConfirmDeleteProfile] = useState<UserProfile | null>(null);
+  const [confirmDeleteBook, setConfirmDeleteBook] = useState<BookItem | null>(null);
   const [showCreateGoal, setShowCreateGoal] = useState(false);
-  const [showAndroidModal, setShowAndroidModal] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  // Offline PDF Reader state
+  const [pdfObjectUrl, setPdfObjectUrl] = useState<string | null>(null);
+  const [pdfLoadError, setPdfLoadError] = useState<string | null>(null);
+  const [pdfReaderPage, setPdfReaderPage] = useState(1);
+  const [pdfReaderSeconds, setPdfReaderSeconds] = useState(0);
 
   // Library & Notebook Filters
-  const [libraryFilter, setLibraryFilter] = useState<'all' | 'reading' | 'completed' | 'favorites'>('all');
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'reading' | 'completed' | 'pdf' | 'favorites'>('all');
   const [libraryView, setLibraryView] = useState<'grid' | 'list'>('grid');
   const [noteFilter, setNoteFilter] = useState<'all' | NoteType>('all');
   const [goalsSubTab, setGoalsSubTab] = useState<'goals' | 'achievements'>('goals');
@@ -136,7 +211,7 @@ export default function App() {
   const [sessionPagesInput, setSessionPagesInput] = useState('');
   const [sessionNoteInput, setSessionNoteInput] = useState('');
 
-  // Search & Aurelius & Ambience
+  // Search & Aurelius & Immersive Reading World Audio
   const [searchQuery, setSearchQuery] = useState('');
   const [aureliusInput, setAureliusInput] = useState('');
   const [aureliusMessages, setAureliusMessages] = useState<{ sender: string; text: string }[]>([
@@ -145,9 +220,30 @@ export default function App() {
       text: 'درود! من اورلیوس هستم؛ کتابدار و همراه آفلاین مطالعه شما. تمام پاسخ‌های من بر پایه داده‌های واقعی کتابخانه شما است.',
     },
   ]);
-  const [rainLevel, setRainLevel] = useState(35);
-  const [fireLevel, setFireLevel] = useState(20);
-  const [readingSpace, setReadingSpace] = useState('کتابخانه جادویی');
+  const [ambientPlaying, setAmbientPlaying] = useState(false);
+  const [sleepTimerMinutes, setSleepTimerMinutes] = useState(0);
+  const [sleepTimerRemainingSeconds, setSleepTimerRemainingSeconds] = useState(0);
+  const [showAllSoundChannels, setShowAllSoundChannels] = useState(false);
+  const [personalizationOpen, setPersonalizationOpen] = useState(true);
+  const [pageTurnTrigger, setPageTurnTrigger] = useState(0);
+  const [timePhase, setTimePhase] = useState<EnvironmentTimePhase>(() => resolveEnvironmentTimePhase());
+
+  useEffect(() => {
+    const refreshPhase = () => setTimePhase(resolveEnvironmentTimePhase());
+    const intervalId = window.setInterval(refreshPhase, 60000);
+    window.addEventListener('focus', refreshPhase);
+    document.addEventListener('visibilitychange', refreshPhase);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshPhase);
+      document.removeEventListener('visibilitychange', refreshPhase);
+    };
+  }, []);
+
+  const activeWorld = useMemo(
+    () => resolveWorldConfig(state.readingWorld, state.theme, timePhase),
+    [state.readingWorld, state.theme, timePhase]
+  );
 
   useEffect(() => {
     try {
@@ -164,7 +260,66 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-  }, [state.theme]);
+    applyWorldCssVars(root, state.readingWorld, state.theme, timePhase);
+    setHeroImgFailed(false);
+  }, [state.theme, state.readingWorld, timePhase]);
+
+  useEffect(() => {
+    ambientAudioEngine.sync({
+      playing: ambientPlaying,
+      muted: state.ambientMuted,
+      masterVolume: state.ambientMasterVolume,
+      channelEnabled: state.soundChannelEnabled,
+      channelVolume: state.soundChannelVolume,
+    });
+  }, [
+    ambientPlaying,
+    state.ambientMuted,
+    state.ambientMasterVolume,
+    state.soundChannelEnabled,
+    state.soundChannelVolume,
+  ]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      ambientAudioEngine.setDocumentHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      ambientAudioEngine.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sleepTimerRemainingSeconds <= 0) return;
+    const id = window.setInterval(() => {
+      setSleepTimerRemainingSeconds((prev) => {
+        if (prev <= 1) {
+          setAmbientPlaying(false);
+          setSleepTimerMinutes(0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerRemainingSeconds]);
+
+  const handleSelectReadingWorld = (worldId: ReadingWorldId) => {
+    const defaults = buildDefaultSoundChannelStates(worldId);
+    setState((p) => ({
+      ...p,
+      readingWorld: worldId,
+      soundChannelEnabled: defaults.enabled,
+      soundChannelVolume: defaults.volume,
+    }));
+  };
+
+  const handleSelectSleepTimer = (minutes: number) => {
+    setSleepTimerMinutes(minutes);
+    setSleepTimerRemainingSeconds(minutes > 0 ? minutes * 60 : 0);
+  };
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -179,6 +334,7 @@ export default function App() {
     [state.profiles, state.activeProfileId]
   );
 
+  const profileStyle: 'magical' | 'modern' = activeProfile?.style ?? 'magical';
   const currentPid = activeProfile?.id ?? '__anonymous__';
 
   const profileBooks = useMemo(
@@ -243,25 +399,107 @@ export default function App() {
     [profileBooks, selectedBookId]
   );
 
+  const pdfStorageBytes = useMemo(
+    () => profileBooks.filter((b) => b.format === 'pdf').reduce((acc, b) => acc + (b.pdfFileSizeBytes ?? 0), 0),
+    [profileBooks]
+  );
+
+  useEffect(() => {
+    if (secondaryView !== 'pdf_reader' || !selectedBook?.pdfStorageKey) {
+      setPdfObjectUrl(null);
+      setPdfLoadError(null);
+      return;
+    }
+    let revoked = false;
+    let localUrl: string | null = null;
+    setPdfReaderPage(Math.max(1, Math.min(selectedBook.totalPages || 1, selectedBook.currentPage || 1)));
+    setPdfReaderSeconds(0);
+    setPdfLoadError(null);
+
+    loadPdfBlob(selectedBook.pdfStorageKey)
+      .then((blob) => {
+        if (revoked) return;
+        if (!blob) {
+          setPdfLoadError('فایل PDF در حافظه داخلی یافت نشد.');
+          return;
+        }
+        localUrl = URL.createObjectURL(blob);
+        setPdfObjectUrl(localUrl);
+      })
+      .catch(() => {
+        if (!revoked) setPdfLoadError('خطا در بارگذاری فایل PDF.');
+      });
+
+    const timerId = window.setInterval(() => {
+      setPdfReaderSeconds((prev) => prev + 1);
+    }, 1000);
+
+    return () => {
+      revoked = true;
+      window.clearInterval(timerId);
+      if (localUrl) URL.revokeObjectURL(localUrl);
+    };
+  }, [secondaryView, selectedBook?.id, selectedBook?.pdfStorageKey]);
+
   const n = (val: string | number) => toPersianDigits(val, state.persianDigits);
 
-  const handleCreateProfile = (displayName: string, nickname: string, style: 'magical' | 'modern') => {
+  const handleCreateProfile = (
+    displayName: string,
+    nickname: string,
+    style: 'magical' | 'modern',
+    avatarDataUrl?: string
+  ) => {
     const profile: UserProfile = {
       id: `prof_${Date.now()}`,
       displayName,
       nickname,
       style,
+      avatarDataUrl,
       createdAt: Date.now(),
     };
+    setState((prev) => ({
+      ...prev,
+      profiles: [...prev.profiles, profile],
+      activeProfileId: profile.id,
+    }));
+    setShowCreateProfile(false);
+  };
+
+  const handleUpdateProfile = (
+    profileId: string,
+    displayName: string,
+    nickname: string,
+    style: 'magical' | 'modern',
+    avatarDataUrl?: string
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      profiles: prev.profiles.map((p) =>
+        p.id === profileId ? { ...p, displayName, nickname, style, avatarDataUrl } : p
+      ),
+    }));
+    setEditingProfile(null);
+  };
+
+  const handleDeleteProfileConfirmed = async (target: UserProfile) => {
+    const targetBooks = state.books.filter((b) => b.profileId === target.id);
+    for (const b of targetBooks) {
+      await deletePdfBlob(b.pdfStorageKey);
+    }
     setState((prev) => {
-      // If user already added records while anonymous, keep profile isolated cleanly
+      const remaining = prev.profiles.filter((p) => p.id !== target.id);
       return {
         ...prev,
-        profiles: [...prev.profiles, profile],
-        activeProfileId: profile.id,
+        profiles: remaining,
+        activeProfileId: prev.activeProfileId === target.id ? remaining[0]?.id ?? null : prev.activeProfileId,
+        books: prev.books.filter((b) => b.profileId !== target.id),
+        sessions: prev.sessions.filter((s) => s.profileId !== target.id),
+        notes: prev.notes.filter((nItem) => nItem.profileId !== target.id),
+        goals: prev.goals.filter((g) => g.profileId !== target.id),
+        diary: prev.diary.filter((d) => d.profileId !== target.id),
       };
     });
-    setShowCreateProfile(false);
+    setConfirmDeleteProfile(null);
   };
 
   const handleAddBook = (data: {
@@ -298,6 +536,100 @@ export default function App() {
       ],
     }));
     setShowAddBook(false);
+  };
+
+  const handleImportPdfBook = (data: {
+    title: string;
+    author: string;
+    genre: string;
+    totalPages: number;
+    coverDataUrl?: string;
+    pdfStorageKey: string;
+    pdfFileName: string;
+    pdfFileSizeBytes: number;
+    pdfHash: string;
+  }) => {
+    const newBook: BookItem = {
+      id: `book_${Date.now()}`,
+      profileId: currentPid,
+      title: data.title,
+      author: data.author,
+      genre: data.genre,
+      isbn: '',
+      format: 'pdf',
+      totalPages: data.totalPages,
+      currentPage: 0,
+      coverDataUrl: data.coverDataUrl,
+      pdfStorageKey: data.pdfStorageKey,
+      pdfFileName: data.pdfFileName,
+      pdfFileSizeBytes: data.pdfFileSizeBytes,
+      pdfHash: data.pdfHash,
+      status: 'not_started',
+      isFavorite: false,
+      rating: 0,
+      createdAt: Date.now(),
+    };
+    setState((prev) => ({
+      ...prev,
+      books: [newBook, ...prev.books],
+      diary: [
+        { id: `d_${Date.now()}`, profileId: currentPid, title: `وارد کردن کتاب PDF «${data.title}»`, createdAt: Date.now() },
+        ...prev.diary,
+      ],
+    }));
+    setShowImportPdf(false);
+    setSelectedBookId(newBook.id);
+    setSecondaryView('book_detail');
+  };
+
+  const handleClosePdfReader = (book: BookItem) => {
+    const safePage = Math.max(1, Math.min(book.totalPages || 1, pdfReaderPage));
+    const pagesDelta = Math.max(0, safePage - book.currentPage);
+    setState((prev) => {
+      const updatedBooks = prev.books.map((b) =>
+        b.id === book.id
+          ? {
+              ...b,
+              currentPage: safePage,
+              status:
+                book.totalPages > 0 && safePage >= book.totalPages
+                  ? ('completed' as const)
+                  : ('currently_reading' as const),
+            }
+          : b
+      );
+      const nextSessions =
+        pdfReaderSeconds >= 10
+          ? [
+              {
+                id: `sess_${Date.now()}`,
+                profileId: currentPid,
+                bookId: book.id,
+                bookTitle: book.title,
+                pagesRead: pagesDelta,
+                durationSeconds: pdfReaderSeconds,
+                wasPomodoro: false,
+                note: 'مطالعه فایل PDF',
+                startedAt: Date.now(),
+              },
+              ...prev.sessions,
+            ]
+          : prev.sessions;
+      return { ...prev, books: updatedBooks, sessions: nextSessions };
+    });
+    setSecondaryView('book_detail');
+  };
+
+  const handleDeleteBookConfirmed = async (book: BookItem) => {
+    if (book.pdfStorageKey) {
+      await deletePdfBlob(book.pdfStorageKey);
+    }
+    setState((prev) => ({
+      ...prev,
+      books: prev.books.filter((b) => b.id !== book.id),
+    }));
+    setConfirmDeleteBook(null);
+    setSecondaryView(null);
   };
 
   const handleConfirmSession = (e: React.FormEvent) => {
@@ -434,6 +766,7 @@ export default function App() {
     return profileBooks.filter((b) => {
       if (libraryFilter === 'reading') return b.status === 'currently_reading';
       if (libraryFilter === 'completed') return b.status === 'completed';
+      if (libraryFilter === 'pdf') return b.format === 'pdf';
       if (libraryFilter === 'favorites') return b.isFavorite;
       return true;
     });
@@ -480,9 +813,21 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200"
+      data-profile-style={profileStyle}
+      data-reading-world={state.readingWorld}
+      className="relative min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-300"
       style={{ fontSize: `${state.fontScale * 100}%` }}
     >
+      <ReadingWorldBackdrop
+        worldId={state.readingWorld}
+        timePhase={timePhase}
+        animationIntensity={state.animationIntensity}
+        particlesEnabled={state.particlesEnabled}
+        lightingEffectsEnabled={state.lightingEffectsEnabled}
+        rainIntensity={state.rainIntensity}
+        rainLightningEnabled={state.rainLightningEnabled}
+        pageTurnTrigger={pageTurnTrigger}
+      />
       {/* Top Desktop Navigation & Brand Bar (3-zone contract) */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
@@ -520,18 +865,27 @@ export default function App() {
 
           <div className="flex shrink-0 items-center gap-2">
             <button
-              onClick={() => setShowAndroidModal(true)}
-              className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--accent-gold)] whitespace-nowrap shrink-0 hover:bg-[var(--bg-elevated)]"
+              onClick={() => setSecondaryView('search')}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="جستجوی سراسری"
+              title="جستجو"
             >
-              <FolderCode className="h-4 w-4" />
-              <span>سورس اندروید</span>
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--accent-gold)] hover:bg-[var(--bg-elevated)]"
+              aria-label="تغییر پوسته"
+              title={state.theme === 'dark' ? 'پوسته روشن' : 'پوسته تاریک'}
+            >
+              {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="mx-auto max-w-6xl px-4 pb-24 pt-5 sm:px-6 md:pb-12">
+      <main className="relative z-10 mx-auto max-w-6xl px-4 pb-24 pt-5 sm:px-6 md:pb-12">
         {/* SECONDARY VIEWS */}
         {secondaryView === 'search' && (
           <section className="space-y-4">
@@ -770,6 +1124,9 @@ export default function App() {
                   </button>
                 </div>
               </div>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                حالت نمایش عمومی برنامه مستقل از هویت بصری دنیای مطالعه انتخاب‌شده عمل می‌کند.
+              </p>
 
               <div className="flex items-center justify-between">
                 <span className="text-sm text-[var(--text-secondary)]">اعداد فارسی</span>
@@ -799,6 +1156,13 @@ export default function App() {
                   onChange={(e) => setState((p) => ({ ...p, fontScale: parseFloat(e.target.value) }))}
                   className="w-full accent-[var(--accent-gold)]"
                 />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+              <div className="font-semibold">مدیریت حافظه فایل‌های PDF</div>
+              <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                فضای اشغال‌شده توسط کتاب‌های PDF این پروفایل: {formatBytesFa(pdfStorageBytes, state.persianDigits)}
               </div>
             </div>
 
@@ -858,7 +1222,7 @@ export default function App() {
         )}
 
         {secondaryView === 'reading_room' && (
-          <section className="space-y-4">
+          <section className="space-y-5">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setSecondaryView(null)}
@@ -867,54 +1231,479 @@ export default function App() {
               >
                 <ChevronLeft className="h-5 w-5 rotate-180" />
               </button>
-              <h1 className="text-xl font-bold">اتاق مطالعه و فضای صوتی</h1>
+              <div>
+                <h1 className="text-xl font-bold">دنیاهای مطالعه و فضای صوتی</h1>
+                <p className="text-xs text-[var(--text-secondary)]">چهار فضای زنده با نورپردازی، صدا و هویت اختصاصی</p>
+              </div>
             </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
-                <div className="font-semibold">انتخاب فضا</div>
-                {['کتابخانه جادویی', 'اتاق مطالعه بارانی', 'مطالعه‌گاه کلاسیک', 'رصدخانه شب'].map((sp) => (
+
+            {/* Active Environment Showcase */}
+            <div className="app-card overflow-hidden rounded-2xl border border-[var(--accent-gold)]/55 bg-[var(--bg-surface)]">
+              <div
+                onClick={() => setPageTurnTrigger((c) => c + 1)}
+                className="relative h-40 w-full cursor-pointer overflow-hidden"
+              >
+                <img
+                  key={activeWorld.heroImg}
+                  src={activeWorld.heroImg}
+                  alt={activeWorld.heroAlt}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover transition-opacity duration-500"
+                />
+                <HeroAtmosphereOverlay
+                  worldId={state.readingWorld}
+                  timePhase={timePhase}
+                  animationIntensity={state.animationIntensity}
+                  particlesEnabled={state.particlesEnabled}
+                  lightingEffectsEnabled={state.lightingEffectsEnabled}
+                  rainIntensity={state.rainIntensity}
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ee 0%, ${activeWorld.envTokens.bgCanvas}70 55%, rgba(0,0,0,0.16) 100%)`,
+                  }}
+                />
+                <span
+                  className="absolute right-3 top-3 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                  style={{
+                    backgroundColor: activeWorld.envTokens.accentGold,
+                    color: activeWorld.envTokens.bgCanvas,
+                  }}
+                >
+                  فضای فعال · {activeWorld.effectiveTimeLabelFa}
+                </span>
+                <div className="absolute inset-x-0 bottom-0 p-4">
+                  <div className="text-lg font-bold" style={{ color: activeWorld.envTokens.textPrimary }}>
+                    {activeWorld.titleFa}
+                  </div>
+                  <p className="text-xs" style={{ color: activeWorld.envTokens.textSecondary }}>
+                    {activeWorld.subtitleFa}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2.5 p-3.5">
+                <button
+                  onClick={() => setAmbientPlaying((prev) => !prev)}
+                  className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-transform active:scale-[0.98] ${
+                    ambientPlaying
+                      ? 'border border-[var(--accent-gold)]/60 bg-[var(--bg-elevated)] text-[var(--accent-gold)]'
+                      : 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                  }`}
+                >
+                  {ambientPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                  <span>{ambientPlaying ? 'توقف صدا' : 'پخش فضای صوتی'}</span>
+                </button>
+                {state.readingWorld === 'magical' ? (
                   <button
-                    key={sp}
-                    onClick={() => setReadingSpace(sp)}
-                    className={`block w-full rounded-xl border px-4 py-2.5 text-right text-sm ${
-                      readingSpace === sp
-                        ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)]/15 text-[var(--accent-gold)]'
-                        : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)]'
+                    onClick={() => setPageTurnTrigger((c) => c + 1)}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-transform active:scale-[0.98]"
+                  >
+                    <BookOpen className="h-4 w-4 text-[var(--accent-gold)]" />
+                    <span>ورق‌زدن کتاب</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      const next: AnimationIntensity =
+                        state.animationIntensity === 'off'
+                          ? 'subtle'
+                          : state.animationIntensity === 'subtle'
+                            ? 'full'
+                            : 'off';
+                      setState((p) => ({
+                        ...p,
+                        animationIntensity: next,
+                        worldAnimationsEnabled: next !== 'off',
+                      }));
+                    }}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-transform active:scale-[0.98]"
+                  >
+                    <Sparkles className="h-4 w-4 text-[var(--accent-gold)]" />
+                    <span>
+                      جلوه:{' '}
+                      {state.animationIntensity === 'off'
+                        ? 'خاموش'
+                        : state.animationIntensity === 'subtle'
+                          ? 'ملایم'
+                          : 'کامل'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 4 Interactive World Cards */}
+            <div className="space-y-2.5">
+              <h2 className="text-sm font-bold">انتخاب دنیای مطالعه</h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {READING_WORLDS.map((w) => {
+                  const preview = resolveWorldConfig(w.id, state.theme, timePhase);
+                  const env = preview.envTokens;
+                  const isSelected = state.readingWorld === w.id;
+                  return (
+                    <button
+                      key={w.id}
+                      onClick={() => handleSelectReadingWorld(w.id)}
+                      style={{
+                        backgroundColor: env.bgSurface,
+                        borderColor: isSelected ? env.accentGold : env.borderHairline,
+                      }}
+                      className={`overflow-hidden rounded-2xl border text-right transition-all duration-200 hover:scale-[1.01] active:scale-[0.97] ${
+                        isSelected ? 'ring-1' : ''
+                      }`}
+                    >
+                      <div className="relative h-24 w-full overflow-hidden">
+                        <img
+                          src={preview.heroImg}
+                          alt={preview.heroAlt}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                        <div
+                          className="absolute inset-0"
+                          style={{
+                            background: `linear-gradient(to top, ${env.bgSurface}e6, transparent)`,
+                          }}
+                        />
+                        {isSelected && (
+                          <CheckCircle2
+                            className="absolute left-2 top-2 h-5 w-5 drop-shadow"
+                            style={{ color: env.accentGold }}
+                          />
+                        )}
+                      </div>
+                      <div className="p-2.5">
+                        <div className="truncate text-xs font-bold" style={{ color: env.textPrimary }}>
+                          {w.titleFa}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full border border-white/20"
+                            style={{ backgroundColor: env.bgCanvas }}
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full border border-white/20"
+                            style={{ backgroundColor: env.accentGold }}
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full border border-white/20"
+                            style={{ backgroundColor: env.ambientGlow }}
+                          />
+                          <span className="mr-auto text-[10px]" style={{ color: env.textSecondary }}>
+                            {w.badgeFa}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {/* Playback, Master Volume & Sleep Timer */}
+              <div className="app-card space-y-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Volume2 className="h-4 w-4 text-[var(--accent-gold)]" />
+                    <span>کنترل پخش و زمان‌سنج خواب</span>
+                  </div>
+                  {sleepTimerRemainingSeconds > 0 && (
+                    <span className="tabular-nums text-xs font-bold text-[var(--accent-gold)]">
+                      {formatClock(sleepTimerRemainingSeconds, state.persianDigits)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setAmbientPlaying((prev) => !prev)}
+                    className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold ${
+                      ambientPlaying
+                        ? 'border border-[var(--accent-gold)]/55 bg-[var(--bg-elevated)] text-[var(--accent-gold)]'
+                        : 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
                     }`}
                   >
-                    {sp}
+                    {ambientPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    <span>{ambientPlaying ? 'توقف پخش' : 'شروع پخش'}</span>
                   </button>
-                ))}
+                  <button
+                    onClick={() => setState((p) => ({ ...p, ambientMuted: !p.ambientMuted }))}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-2.5 text-xs font-medium"
+                  >
+                    {state.ambientMuted ? (
+                      <VolumeX className="h-4 w-4 text-[var(--accent-danger)]" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 text-[var(--accent-gold)]" />
+                    )}
+                    <span>{state.ambientMuted ? 'صدادار کردن' : 'بی‌صدا'}</span>
+                  </button>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex justify-between text-xs text-[var(--text-secondary)]">
+                    <span>صدای اصلی</span>
+                    <span className="tabular-nums text-[var(--accent-gold)]">
+                      {n(Math.round(state.ambientMasterVolume * 100))}٪
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={state.ambientMasterVolume}
+                    onChange={(e) =>
+                      setState((p) => ({ ...p, ambientMasterVolume: parseFloat(e.target.value) }))
+                    }
+                    className="w-full accent-[var(--accent-gold)]"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs text-[var(--text-secondary)]">زمان‌سنج خواب خودکار</div>
+                  <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1">
+                    {[0, 15, 30, 45, 60].map((mins) => (
+                      <button
+                        key={mins}
+                        onClick={() => handleSelectSleepTimer(mins)}
+                        className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors ${
+                          sleepTimerMinutes === mins
+                            ? 'bg-[var(--accent-gold)] font-semibold text-[var(--bg-canvas)]'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {mins === 0 ? 'خاموش' : `${n(mins)} د`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-                <div className="flex items-center gap-2 font-semibold">
-                  <Volume2 className="h-4 w-4 text-[var(--accent-gold)]" />
-                  <span>ترکیب صداهای آرامش‌بخش</span>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs text-[var(--text-secondary)]">
-                    <span>باران</span>
-                    <span className="tabular-nums">{n(rainLevel)}٪</span>
+
+              {/* Expandable Environmental Personalization Settings */}
+              <div className="app-card space-y-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                <button
+                  onClick={() => setPersonalizationOpen((o) => !o)}
+                  className="flex w-full items-center justify-between text-right"
+                >
+                  <div>
+                    <div className="font-semibold">شخصی‌سازی جزئیات و جلوه‌های محیط</div>
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      شدت حرکت:{' '}
+                      {state.animationIntensity === 'off'
+                        ? 'خاموش'
+                        : state.animationIntensity === 'subtle'
+                          ? 'ملایم'
+                          : 'کامل'}
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    value={rainLevel}
-                    onChange={(e) => setRainLevel(Number(e.target.value))}
-                    className="w-full accent-[var(--accent-gold)]"
+                  <ChevronLeft
+                    className={`h-4 w-4 text-[var(--accent-gold)] transition-transform ${
+                      personalizationOpen ? '-rotate-90' : 'rotate-180'
+                    }`}
                   />
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs text-[var(--text-secondary)]">
-                    <span>شومینه</span>
-                    <span className="tabular-nums">{n(fireLevel)}٪</span>
+                </button>
+
+                {personalizationOpen && (
+                  <div className="space-y-3.5 border-t border-[var(--border-hairline)] pt-3">
+                    <div>
+                      <div className="mb-1.5 text-xs text-[var(--text-secondary)]">شدت انیمیشن‌های محیطی</div>
+                      <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1">
+                        {(
+                          [
+                            ['off', 'خاموش'],
+                            ['subtle', 'ملایم'],
+                            ['full', 'کامل'],
+                          ] as const
+                        ).map(([level, label]) => (
+                          <button
+                            key={level}
+                            onClick={() =>
+                              setState((p) => ({
+                                ...p,
+                                animationIntensity: level,
+                                worldAnimationsEnabled: level !== 'off',
+                              }))
+                            }
+                            className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                              state.animationIntensity === level
+                                ? 'bg-[var(--accent-gold)] font-semibold text-[var(--bg-canvas)]'
+                                : 'text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-medium">نمایش ذرات و بارش محیطی</div>
+                        <div className="text-xs text-[var(--text-secondary)]">ذرات طلایی، قطرات باران و ستارگان</div>
+                      </div>
+                      <button
+                        disabled={state.animationIntensity === 'off'}
+                        onClick={() => setState((p) => ({ ...p, particlesEnabled: !p.particlesEnabled }))}
+                        className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40 ${
+                          state.particlesEnabled
+                            ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                            : 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {state.particlesEnabled ? 'فعال' : 'خاموش'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
+                      <div>
+                        <div className="text-sm font-medium">نورپردازی و هاله محیط</div>
+                        <div className="text-xs text-[var(--text-secondary)]">سوسوی شمع، چراغ مطالعه و سحابی</div>
+                      </div>
+                      <button
+                        onClick={() => setState((p) => ({ ...p, lightingEffectsEnabled: !p.lightingEffectsEnabled }))}
+                        className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold ${
+                          state.lightingEffectsEnabled
+                            ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                            : 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {state.lightingEffectsEnabled ? 'فعال' : 'خاموش'}
+                      </button>
+                    </div>
+
+                    {state.readingWorld === 'rainy' && (
+                      <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
+                        <div>
+                          <div className="mb-1 flex justify-between text-xs text-[var(--text-secondary)]">
+                            <span>شدت باران</span>
+                            <span className="tabular-nums text-[var(--accent-gold)]">
+                              {n(Math.round(state.rainIntensity * 100))}٪
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.25}
+                            max={1}
+                            step={0.05}
+                            value={state.rainIntensity}
+                            onChange={(e) =>
+                              setState((p) => ({ ...p, rainIntensity: parseFloat(e.target.value) }))
+                            }
+                            className="w-full accent-[var(--accent-gold)]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-medium">درخشش خفیف رعدوبرق دوردست</div>
+                            <div className="text-xs text-[var(--text-secondary)]">به‌صورت پیش‌فرض غیرفعال است</div>
+                          </div>
+                          <button
+                            disabled={state.animationIntensity === 'off'}
+                            onClick={() =>
+                              setState((p) => ({ ...p, rainLightningEnabled: !p.rainLightningEnabled }))
+                            }
+                            className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40 ${
+                              state.rainLightningEnabled
+                                ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                                : 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {state.rainLightningEnabled ? 'فعال' : 'خاموش'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <input
-                    type="range"
-                    value={fireLevel}
-                    onChange={(e) => setFireLevel(Number(e.target.value))}
-                    className="w-full accent-[var(--accent-gold)]"
-                  />
+                )}
+              </div>
+            </div>
+
+            {/* Sound Mixer */}
+            <div className="app-card space-y-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold">میکسر صداهای محیطی آفلاین</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    فقط هنگام فشردن دکمه پخش اجرا می‌شود
+                  </div>
                 </div>
+                <button
+                  onClick={() => setShowAllSoundChannels((s) => !s)}
+                  className="text-xs font-semibold text-[var(--accent-gold)]"
+                >
+                  {showAllSoundChannels ? 'صداهای این دنیا' : 'همه ۸ صدا'}
+                </button>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                {(() => {
+                  const primaryIds = activeWorld.defaultSoundscape.map((p) => p.soundId);
+                  const visibleSounds = showAllSoundChannels
+                    ? [
+                        ...AMBIENT_SOUNDS.filter((s) => primaryIds.includes(s.id)),
+                        ...AMBIENT_SOUNDS.filter((s) => !primaryIds.includes(s.id)),
+                      ]
+                    : AMBIENT_SOUNDS.filter((s) => primaryIds.includes(s.id));
+
+                  return visibleSounds.map((sound) => {
+                    const enabled = state.soundChannelEnabled[sound.id] ?? false;
+                    const vol = state.soundChannelVolume[sound.id] ?? 0.25;
+                    return (
+                      <div
+                        key={sound.id}
+                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-medium">{sound.titleFa}</div>
+                            <div className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                              {sound.descriptionFa} · {n(Math.round(vol * 100))}٪
+                            </div>
+                          </div>
+                          <button
+                            onClick={() =>
+                              setState((p) => ({
+                                ...p,
+                                soundChannelEnabled: {
+                                  ...p.soundChannelEnabled,
+                                  [sound.id]: !enabled,
+                                },
+                              }))
+                            }
+                            className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                              enabled
+                                ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                                : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {enabled ? 'روشن' : 'خاموش'}
+                          </button>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          disabled={!enabled}
+                          value={vol}
+                          onChange={(e) => {
+                            const nextVol = parseFloat(e.target.value);
+                            setState((p) => ({
+                              ...p,
+                              soundChannelVolume: {
+                                ...p.soundChannelVolume,
+                                [sound.id]: nextVol,
+                              },
+                            }));
+                          }}
+                          className="mt-2.5 w-full accent-[var(--accent-gold)] disabled:opacity-40"
+                        />
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
           </section>
@@ -931,20 +1720,17 @@ export default function App() {
                 <ChevronLeft className="h-5 w-5 rotate-180" />
               </button>
               <button
-                onClick={() => {
-                  setState((p) => ({ ...p, books: p.books.filter((b) => b.id !== selectedBook.id) }));
-                  setSecondaryView(null);
-                }}
-                className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-xs text-red-400"
+                onClick={() => setConfirmDeleteBook(selectedBook)}
+                className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-xs text-[var(--accent-danger)]"
               >
                 <Trash2 className="h-4 w-4" />
                 <span>حذف کتاب</span>
               </button>
             </div>
 
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
+            <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-                <div className="h-40 w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
+                <div className="book-cover h-40 w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
                   {selectedBook.coverDataUrl ? (
                     <img src={selectedBook.coverDataUrl} alt={selectedBook.title} className="h-full w-full object-cover" />
                   ) : (
@@ -952,11 +1738,23 @@ export default function App() {
                   )}
                 </div>
                 <div className="flex-1 space-y-2">
-                  <h1 className="text-xl font-bold">{selectedBook.title}</h1>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl font-bold">{selectedBook.title}</h1>
+                    {selectedBook.format === 'pdf' && (
+                      <span className="rounded-md bg-[var(--accent-gold)] px-2 py-0.5 text-[11px] font-bold text-[var(--bg-canvas)]">
+                        PDF
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm text-[var(--text-secondary)]">{selectedBook.author || 'نویسنده ثبت نشده'}</p>
                   <div className="text-xs text-[var(--accent-gold)]">
                     {STATUS_LABELS[selectedBook.status]} {selectedBook.genre ? `· ${selectedBook.genre}` : ''}
                   </div>
+                  {selectedBook.format === 'pdf' && selectedBook.pdfFileName && (
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      {selectedBook.pdfFileName} · {formatBytesFa(selectedBook.pdfFileSizeBytes ?? 0, state.persianDigits)}
+                    </div>
+                  )}
                   <div className="pt-2">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
                       <div
@@ -975,13 +1773,26 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2 pt-2">
+                    {selectedBook.format === 'pdf' && selectedBook.pdfStorageKey && (
+                      <button
+                        onClick={() => setSecondaryView('pdf_reader')}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-gold)] px-4 py-2 text-xs font-semibold text-[var(--bg-canvas)]"
+                      >
+                        <FileText className="h-4 w-4" />
+                        <span>مطالعه آفلاین PDF</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setTimerBookId(selectedBook.id);
                         setSecondaryView(null);
                         setActiveTab('timer');
                       }}
-                      className="rounded-xl bg-[var(--accent-gold)] px-4 py-2 text-xs font-semibold text-[var(--bg-canvas)]"
+                      className={`rounded-xl px-4 py-2 text-xs font-semibold ${
+                        selectedBook.format === 'pdf'
+                          ? 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                          : 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                      }`}
                     >
                       ادامه مطالعه با تایمر
                     </button>
@@ -1007,45 +1818,180 @@ export default function App() {
           </section>
         )}
 
+        {secondaryView === 'pdf_reader' && selectedBook && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  onClick={() => handleClosePdfReader(selectedBook)}
+                  className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)]"
+                  aria-label="ذخیره و بازگشت"
+                >
+                  <ChevronLeft className="h-5 w-5 rotate-180" />
+                </button>
+                <div className="min-w-0">
+                  <div className="truncate font-bold text-sm">{selectedBook.title}</div>
+                  <div className="tabular-nums text-xs text-[var(--accent-gold)]">
+                    صفحه {n(pdfReaderPage)} از {n(Math.max(1, selectedBook.totalPages))} (
+                    {n(Math.min(100, Math.round((pdfReaderPage / Math.max(1, selectedBook.totalPages)) * 100)))}٪)
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums text-xs text-[var(--text-secondary)]">
+                  {formatClock(pdfReaderSeconds, state.persianDigits)}
+                </span>
+                <button
+                  onClick={() => setPdfReaderPage((p) => Math.max(1, p - 1))}
+                  disabled={pdfReaderPage <= 1}
+                  className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1 text-xs disabled:opacity-40"
+                >
+                  قبل
+                </button>
+                <button
+                  onClick={() => setPdfReaderPage((p) => Math.min(Math.max(1, selectedBook.totalPages), p + 1))}
+                  disabled={pdfReaderPage >= Math.max(1, selectedBook.totalPages)}
+                  className="rounded-lg bg-[var(--accent-gold)] px-2.5 py-1 text-xs font-semibold text-[var(--bg-canvas)] disabled:opacity-40"
+                >
+                  بعد
+                </button>
+              </div>
+            </div>
+
+            <div className="h-[72vh] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+              {pdfLoadError ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                  <p className="text-sm text-[var(--accent-danger)]">{pdfLoadError}</p>
+                  <button
+                    onClick={() => handleClosePdfReader(selectedBook)}
+                    className="rounded-xl bg-[var(--accent-gold)] px-4 py-2 text-xs font-semibold text-[var(--bg-canvas)]"
+                  >
+                    بازگشت به جزئیات کتاب
+                  </button>
+                </div>
+              ) : pdfObjectUrl ? (
+                <object
+                  data={`${pdfObjectUrl}#page=${pdfReaderPage}`}
+                  type="application/pdf"
+                  className="h-full w-full"
+                >
+                  <iframe
+                    src={`${pdfObjectUrl}#page=${pdfReaderPage}`}
+                    title={selectedBook.title}
+                    className="h-full w-full border-0"
+                  />
+                </object>
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-[var(--text-secondary)]">
+                  در حال آماده‌سازی سند PDF...
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* PRIMARY TABS */}
         {!secondaryView && activeTab === 'home' && (
           <div className="space-y-6">
-            {/* Greeting & Controls Row */}
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <button
-                  onClick={() => openTab('profile')}
-                  className="flex items-center gap-3 text-right"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--accent-gold)]/50 bg-[var(--bg-elevated)]">
-                    <User className="h-5 w-5 text-[var(--accent-gold)]" />
-                  </div>
-                  <div>
-                    <div className="text-lg font-bold">
-                      {activeProfile ? `سلام، ${activeProfile.displayName}` : 'سلام!'}
+            {/* Hero Banner & Top Controls */}
+            <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
+              <div
+                onClick={() => setPageTurnTrigger((c) => c + 1)}
+                style={{
+                  borderColor: activeWorld.envTokens.borderHairline,
+                  backgroundColor: activeWorld.envTokens.bgCanvas,
+                }}
+                className="relative h-40 w-full cursor-pointer overflow-hidden rounded-2xl border sm:h-48"
+              >
+                {!heroImgFailed && (
+                  <img
+                    key={activeWorld.heroImg}
+                    src={activeWorld.heroImg}
+                    alt={activeWorld.heroAlt}
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="h-full w-full object-cover transition-opacity duration-500"
+                  />
+                )}
+                <HeroAtmosphereOverlay
+                  worldId={state.readingWorld}
+                  timePhase={timePhase}
+                  animationIntensity={state.animationIntensity}
+                  particlesEnabled={state.particlesEnabled}
+                  lightingEffectsEnabled={state.lightingEffectsEnabled}
+                  rainIntensity={state.rainIntensity}
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ea 0%, ${activeWorld.envTokens.bgCanvas}68 55%, rgba(0,0,0,0.16) 100%)`,
+                  }}
+                />
+                <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-3 p-4">
+                  <button
+                    onClick={() => openTab('profile')}
+                    className="flex items-center gap-3 text-right"
+                  >
+                    <div
+                      className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border"
+                      style={{
+                        borderColor: activeWorld.envTokens.accentGold,
+                        backgroundColor: activeWorld.envTokens.bgSurface,
+                      }}
+                    >
+                      {activeProfile?.avatarDataUrl ? (
+                        <img
+                          src={activeProfile.avatarDataUrl}
+                          alt={activeProfile.displayName}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <User className="h-5 w-5" style={{ color: activeWorld.envTokens.accentGold }} />
+                      )}
                     </div>
-                    <div className="text-xs text-[var(--text-secondary)]">
-                      {activeProfile ? todayJalali : 'به دنیای کتاب‌ها خوش آمدید'}
+                    <div>
+                      <div className="text-lg font-bold" style={{ color: activeWorld.envTokens.textPrimary }}>
+                        {activeProfile ? `سلام، ${activeProfile.displayName}` : 'سلام!'}
+                      </div>
+                      <div className="text-xs" style={{ color: activeWorld.envTokens.textSecondary }}>
+                        {activeProfile ? todayJalali : 'به دنیای کتاب‌ها خوش آمدید'}
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setSecondaryView('aurelius')}
-                    className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--accent-gold)]"
-                    aria-label="اورلیوس"
-                    title="همراه مطالعه اورلیوس"
-                  >
-                    <Sparkles className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
-                    className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--accent-gold)]"
-                    aria-label="تغییر پوسته"
-                  >
-                    {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSecondaryView('aurelius');
+                      }}
+                      style={{
+                        borderColor: activeWorld.envTokens.borderHairline,
+                        backgroundColor: `${activeWorld.envTokens.bgSurface}cc`,
+                        color: activeWorld.envTokens.accentGold,
+                      }}
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border backdrop-blur-sm"
+                      aria-label="اورلیوس"
+                      title="همراه مطالعه اورلیوس"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }));
+                      }}
+                      style={{
+                        borderColor: activeWorld.envTokens.borderHairline,
+                        backgroundColor: `${activeWorld.envTokens.bgSurface}cc`,
+                        color: activeWorld.envTokens.accentGold,
+                      }}
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border backdrop-blur-sm"
+                      aria-label="تغییر پوسته"
+                    >
+                      {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1081,7 +2027,7 @@ export default function App() {
             </div>
 
             {profileBooks.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+              <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
                 <OpenBookWindowArt className="mx-auto mb-4 h-44 w-52" />
                 <h1 className="text-xl font-bold">هنوز کتابی اضافه نکرده‌اید</h1>
                 <p className="mx-auto mt-2 max-w-md text-sm text-[var(--text-secondary)]">
@@ -1099,9 +2045,9 @@ export default function App() {
               <div className="grid gap-6 lg:grid-cols-3">
                 <div className="space-y-6 lg:col-span-2">
                   {currentReadingBook && (
-                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                    <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
                       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-                        <div className="h-40 w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
+                        <div className="book-cover h-40 w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
                           {currentReadingBook.coverDataUrl ? (
                             <img
                               src={currentReadingBook.coverDataUrl}
@@ -1149,7 +2095,7 @@ export default function App() {
                   )}
 
                   {/* Recently Added Books */}
-                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                  <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
                     <div className="mb-3 flex items-center justify-between">
                       <h3 className="font-bold">کتاب‌های اخیر اضافه شده</h3>
                       <button onClick={() => openTab('library')} className="text-xs text-[var(--accent-gold)]">
@@ -1166,7 +2112,7 @@ export default function App() {
                           }}
                           className="text-right"
                         >
-                          <div className="aspect-[2/3] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
+                          <div className="book-cover aspect-[2/3] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
                             {b.coverDataUrl ? (
                               <img src={b.coverDataUrl} alt={b.title} className="h-full w-full object-cover" />
                             ) : (
@@ -1182,7 +2128,7 @@ export default function App() {
 
                 {/* Daily Summary & Recent Activity */}
                 <div className="space-y-6">
-                  <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                  <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
                     <h3 className="mb-4 font-bold">خلاصه امروز</h3>
                     <div className="grid grid-cols-3 gap-2 text-center">
                       <div>
@@ -1203,7 +2149,7 @@ export default function App() {
                   </div>
 
                   {profileDiary.length > 0 && (
-                    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                    <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
                       <h3 className="mb-3 font-bold">فعالیت‌های اخیر</h3>
                       <div className="space-y-2.5">
                         {profileDiary.slice(0, 4).map((entry) => (
@@ -1227,12 +2173,19 @@ export default function App() {
                 <BookOpen className="h-5 w-5 text-[var(--accent-gold)]" />
                 <h1 className="text-xl font-bold">کتابخانه</h1>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setLibraryView((v) => (v === 'grid' ? 'list' : 'grid'))}
                   className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]"
                 >
                   {libraryView === 'grid' ? 'نمای فهرستی' : 'نمای شبکه‌ای'}
+                </button>
+                <button
+                  onClick={() => setShowImportPdf(true)}
+                  className="flex items-center gap-1.5 rounded-xl border border-[var(--accent-gold)]/60 bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-gold)]"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>وارد کردن PDF</span>
                 </button>
                 <button
                   onClick={() => setShowAddBook(true)}
@@ -1244,41 +2197,62 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div
+              role="tablist"
+              aria-label="فیلتر کتابخانه"
+              className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
+            >
               {(
                 [
-                  ['all', 'همه'],
-                  ['reading', 'در حال مطالعه'],
-                  ['completed', 'تمام شده'],
-                  ['favorites', 'علاقه‌مندی‌ها'],
+                  ['all', 'همه', 'همه کتاب‌ها'],
+                  ['reading', 'مطالعه', 'در حال مطالعه'],
+                  ['completed', 'تمام‌شده', 'کتاب‌های تمام‌شده'],
+                  ['pdf', 'PDF', 'کتاب‌های پی‌دی‌اف'],
+                  ['favorites', 'علاقه', 'علاقه‌مندی‌ها'],
                 ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setLibraryFilter(key)}
-                  className={`rounded-xl border px-4 py-2 text-xs font-medium transition-colors ${
-                    libraryFilter === key
-                      ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([key, label, fullLabel]) => {
+                const isSelected = libraryFilter === key;
+                return (
+                  <button
+                    key={key}
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-label={fullLabel}
+                    title={fullLabel}
+                    onClick={() => setLibraryFilter(key)}
+                    className={`flex h-10 items-center justify-center truncate rounded-lg px-1 text-[11px] sm:text-xs font-medium transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--accent-gold)] font-semibold text-[var(--bg-canvas)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                    }`}
+                  >
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {filteredBooks.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+              <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
                 <EmptyShelfArmchairArt className="mx-auto mb-4 h-44 w-52" />
                 <h2 className="text-lg font-bold">کتابخانه شما خالی است</h2>
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">برای شروع، اولین کتاب خود را اضافه کنید</p>
-                <button
-                  onClick={() => setShowAddBook(true)}
-                  className="mt-5 inline-flex items-center gap-2 rounded-full bg-[var(--accent-gold)] px-6 py-2.5 text-sm font-semibold text-[var(--bg-canvas)]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>افزودن کتاب</span>
-                </button>
+                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">برای شروع، اولین کتاب خود را اضافه کنید یا فایل PDF وارد کنید</p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                  <button
+                    onClick={() => setShowAddBook(true)}
+                    className="inline-flex items-center gap-2 rounded-full bg-[var(--accent-gold)] px-6 py-2.5 text-sm font-semibold text-[var(--bg-canvas)]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>افزودن کتاب</span>
+                  </button>
+                  <button
+                    onClick={() => setShowImportPdf(true)}
+                    className="inline-flex items-center gap-2 rounded-full border border-[var(--accent-gold)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-gold)]"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>وارد کردن PDF</span>
+                  </button>
+                </div>
               </div>
             ) : libraryView === 'grid' ? (
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
@@ -1289,13 +2263,18 @@ export default function App() {
                       setSelectedBookId(b.id);
                       setSecondaryView('book_detail');
                     }}
-                    className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-right hover:border-[var(--accent-gold)]/50"
+                    className="app-card relative rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-right hover:border-[var(--accent-gold)]/50"
                   >
-                    <div className="aspect-[2/3] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
+                    <div className="book-cover relative aspect-[2/3] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-center">
                       {b.coverDataUrl ? (
                         <img src={b.coverDataUrl} alt={b.title} className="h-full w-full object-cover" />
                       ) : (
                         <BookOpen className="h-7 w-7 text-[var(--accent-gold)]" />
+                      )}
+                      {b.format === 'pdf' && (
+                        <span className="absolute left-2 top-2 rounded-md bg-[var(--accent-gold)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--bg-canvas)]">
+                          PDF
+                        </span>
                       )}
                     </div>
                     <div className="mt-2 truncate text-sm font-semibold">{b.title}</div>
@@ -1315,7 +2294,14 @@ export default function App() {
                     className="flex w-full items-center justify-between rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-right"
                   >
                     <div>
-                      <div className="font-semibold">{b.title}</div>
+                      <div className="flex items-center gap-2 font-semibold">
+                        <span>{b.title}</span>
+                        {b.format === 'pdf' && (
+                          <span className="rounded bg-[var(--accent-gold)]/20 px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-gold)]">
+                            PDF
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-[var(--text-secondary)]">{b.author || 'بدون نویسنده'}</div>
                     </div>
                     <span className="text-xs text-[var(--accent-gold)]">{STATUS_LABELS[b.status]}</span>
@@ -1328,15 +2314,31 @@ export default function App() {
 
         {!secondaryView && activeTab === 'timer' && (
           <div className="mx-auto max-w-lg space-y-6 py-2 text-center">
-            <h1 className="text-xl font-bold">تایمر مطالعه</h1>
+            <div>
+              <h1 className="text-xl font-bold">تایمر مطالعه</h1>
+              <button
+                onClick={() => setSecondaryView('reading_room')}
+                className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-gold)] hover:underline"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                <span>فضای فعال: {activeWorld.titleFa} · {activeWorld.effectiveTimeLabelFa}</span>
+              </button>
+            </div>
 
-            <div className="mx-auto flex h-60 w-60 flex-col items-center justify-center rounded-full border-4 border-[var(--accent-gold)] bg-[var(--bg-surface)]">
-              <BookOpen className="mb-2 h-7 w-7 text-[var(--accent-gold)]" />
-              <div className="tabular-nums text-4xl font-bold tracking-wider">
-                {formatClock(timerSeconds, state.persianDigits)}
-              </div>
-              <div className="mt-1 text-xs text-[var(--text-secondary)]">
-                {pomodoroMode ? 'حالت پومودورو (۲۵ دقیقه)' : 'دقیقه : ثانیه'}
+            <div className="relative mx-auto flex h-64 w-64 items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-full blur-xl transition-colors duration-500"
+                style={{ backgroundColor: 'var(--world-glow)' }}
+              />
+              <div className="relative flex h-60 w-60 flex-col items-center justify-center rounded-full border-4 border-[var(--accent-gold)] bg-[var(--bg-surface)]">
+                <BookOpen className="mb-2 h-7 w-7 text-[var(--accent-gold)]" />
+                <div className="tabular-nums text-4xl font-bold tracking-wider">
+                  {formatClock(timerSeconds, state.persianDigits)}
+                </div>
+                <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {pomodoroMode ? 'حالت پومودورو (۲۵ دقیقه)' : 'دقیقه : ثانیه'}
+                </div>
               </div>
             </div>
 
@@ -1420,32 +2422,43 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div
+              role="tablist"
+              aria-label="فیلتر دفترچه"
+              className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
+            >
               {(
                 [
-                  ['all', 'همه'],
-                  ['personal_note', 'یادداشت‌ها'],
-                  ['favorite_quotation', 'نقل‌قول‌ها'],
-                  ['idea_reflection', 'ایده‌ها'],
-                  ['review', 'نقد و بررسی'],
+                  ['all', 'همه', 'همه یادداشت‌ها'],
+                  ['personal_note', 'یادداشت', 'یادداشت شخصی'],
+                  ['favorite_quotation', 'نقل‌قول', 'نقل‌قول محبوب'],
+                  ['idea_reflection', 'ایده', 'ایده و برداشت'],
+                  ['review', 'نقد', 'نقد و بررسی'],
                 ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setNoteFilter(key)}
-                  className={`rounded-xl border px-4 py-2 text-xs font-medium ${
-                    noteFilter === key
-                      ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([key, label, fullLabel]) => {
+                const isSelected = noteFilter === key;
+                return (
+                  <button
+                    key={key}
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-label={fullLabel}
+                    title={fullLabel}
+                    onClick={() => setNoteFilter(key)}
+                    className={`flex h-10 items-center justify-center truncate rounded-lg px-1 text-[11px] sm:text-xs font-medium transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--accent-gold)] font-semibold text-[var(--bg-canvas)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                    }`}
+                  >
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {filteredNotes.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+              <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
                 <QuillAndInkArt className="mx-auto mb-4 h-44 w-52" />
                 <h2 className="text-lg font-bold">دفترچه شما خالی است</h2>
                 <p className="mt-1.5 text-sm text-[var(--text-secondary)]">اولین یادداشت یا نقل‌قول خود را ثبت کنید</p>
@@ -1460,7 +2473,7 @@ export default function App() {
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
                 {filteredNotes.map((note) => (
-                  <div key={note.id} className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+                  <div key={note.id} className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-[var(--accent-gold)]">{NOTE_TYPE_LABELS[note.type]}</span>
                       <button
@@ -1470,7 +2483,7 @@ export default function App() {
                             notes: p.notes.map((x) => (x.id === note.id ? { ...x, isTrashed: true } : x)),
                           }))
                         }
-                        className="text-[var(--text-secondary)] hover:text-red-400"
+                        className="text-[var(--text-secondary)] hover:text-[var(--accent-danger)]"
                         aria-label="حذف یادداشت"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -1490,97 +2503,315 @@ export default function App() {
         )}
 
         {!secondaryView && activeTab === 'profile' && (
-          <div className="space-y-6">
+          <div className={profileStyle === 'modern' ? 'space-y-4' : 'space-y-6'}>
             <div className="flex items-center justify-between">
               <h1 className="text-xl font-bold">پروفایل</h1>
               <button
                 onClick={() => setShowCreateProfile(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--accent-gold)]"
+                className={`flex items-center gap-1.5 border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--accent-gold)] ${
+                  profileStyle === 'modern'
+                    ? 'rounded-lg bg-[var(--bg-surface)]'
+                    : 'rounded-xl bg-[var(--bg-surface)]'
+                }`}
               >
                 <UserPlus className="h-4 w-4" />
                 <span>پروفایل جدید</span>
               </button>
             </div>
 
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
-              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border-2 border-[var(--accent-gold)] bg-[var(--bg-elevated)]">
-                <User className="h-9 w-9 text-[var(--accent-gold)]" />
-              </div>
-              <h2 className="mt-3 text-lg font-bold">{activeProfile?.displayName || 'کاربر عزیز'}</h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                {activeProfile?.nickname || 'به کتابخانه شخصی خود خوش آمدید'}
-              </p>
-              {!activeProfile && (
-                <button
-                  onClick={() => setShowCreateProfile(true)}
-                  className="mt-4 rounded-full border border-[var(--accent-gold)] px-5 py-2 text-xs font-semibold text-[var(--accent-gold)]"
-                >
-                  ساخت اولین پروفایل
-                </button>
-              )}
+            {profileStyle === 'modern' ? (
+              <>
+                {/* Modern / Minimal Profile Presentation */}
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
+                        {activeProfile?.avatarDataUrl ? (
+                          <img
+                            src={activeProfile.avatarDataUrl}
+                            alt={activeProfile.displayName}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <User className="h-7 w-7 text-[var(--accent-gold)]" />
+                        )}
+                      </div>
+                      <div className="text-right">
+                        <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                          {activeProfile?.displayName || 'کاربر عزیز'}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                          {activeProfile?.nickname || 'کتابخانه شخصی شما'}
+                        </p>
+                        {activeProfile && (
+                          <div className="mt-1 text-[11px] font-medium text-[var(--accent-gold)]">
+                            مدرن (مینیمال)
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
-              <div className="mt-5 grid grid-cols-3 gap-3">
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-3">
-                  <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">{n(stats.totalBooks)}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">کتاب‌ها</div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-3">
-                  <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">
-                    {n(stats.unlockedKeys.length)}
+                    {activeProfile && (
+                      <button
+                        onClick={() => setEditingProfile(activeProfile)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+                        aria-label="ویرایش پروفایل"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">دستاوردها</div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-3">
-                  <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">{n(stats.totalPages)}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">صفحات</div>
-                </div>
-              </div>
-            </div>
 
-            {state.profiles.length > 1 && (
-              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-                <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">تغییر پروفایل فعال (ایزوله)</div>
-                <div className="flex flex-wrap gap-2">
-                  {state.profiles.map((prof) => (
+                  <div className="mt-4 border-t border-[var(--border-hairline)] pt-3">
+                    {!activeProfile ? (
+                      <button
+                        onClick={() => setShowCreateProfile(true)}
+                        className="w-full rounded-lg bg-[var(--accent-gold)] py-2 text-xs font-semibold text-[var(--bg-canvas)]"
+                      >
+                        ساخت پروفایل شخصی
+                      </button>
+                    ) : (
+                      <div className="flex items-center justify-between text-xs">
+                        <button
+                          onClick={() => setEditingProfile(activeProfile)}
+                          className="font-medium text-[var(--accent-gold)] hover:underline"
+                        >
+                          ویرایش پروفایل و عکس
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteProfile(activeProfile)}
+                          className="font-medium text-[var(--accent-danger)] hover:underline"
+                        >
+                          حذف پروفایل
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Modern Minimal Stat Strip */}
+                <div className="grid grid-cols-3 divide-x divide-x-reverse divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-3.5 text-center">
+                  <div className="px-2">
+                    <div className="tabular-nums text-lg font-bold text-[var(--text-primary)]">{n(stats.totalBooks)}</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">کتاب‌ها</div>
+                  </div>
+                  <div className="px-2">
+                    <div className="tabular-nums text-lg font-bold text-[var(--text-primary)]">
+                      {n(stats.unlockedKeys.length)}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">دستاوردها</div>
+                  </div>
+                  <div className="px-2">
+                    <div className="tabular-nums text-lg font-bold text-[var(--text-primary)]">{n(stats.totalPages)}</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">صفحات</div>
+                  </div>
+                </div>
+
+                {state.profiles.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="px-1 text-xs font-medium text-[var(--text-secondary)]">پروفایل‌های ذخیره‌شده</div>
+                    <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                      {state.profiles.map((prof) => {
+                        const isCurrent = prof.id === activeProfile?.id;
+                        return (
+                          <div
+                            key={prof.id}
+                            className="flex items-center justify-between px-4 py-3 transition-colors hover:bg-[var(--bg-elevated)]/60"
+                          >
+                            <button
+                              onClick={() => setState((p) => ({ ...p, activeProfileId: prof.id }))}
+                              className="flex flex-1 items-center gap-3 text-right"
+                            >
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
+                                {prof.avatarDataUrl ? (
+                                  <img src={prof.avatarDataUrl} alt="" className="h-full w-full object-cover" />
+                                ) : (
+                                  <User className="h-4 w-4 text-[var(--accent-gold)]" />
+                                )}
+                              </span>
+                              <div>
+                                <div className="text-sm font-medium text-[var(--text-primary)]">{prof.displayName}</div>
+                                <div className="text-[11px] text-[var(--text-secondary)]">
+                                  {prof.nickname
+                                    ? `${prof.nickname} · ${prof.style === 'modern' ? 'مدرن (مینیمال)' : 'جادویی (جلد چرمی)'}`
+                                    : prof.style === 'modern'
+                                      ? 'مدرن (مینیمال)'
+                                      : 'جادویی (جلد چرمی)'}
+                                </div>
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-2">
+                              {isCurrent && (
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-gold)]">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-gold)]" />
+                                  فعال
+                                </span>
+                              )}
+                              <button
+                                onClick={() => setEditingProfile(prof)}
+                                className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                aria-label="ویرایش پروفایل"
+                              >
+                                <Edit3 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                  {(
+                    [
+                      ['goals', 'اهداف، چالش‌ها و دستاوردها', Target],
+                      ['stats', 'آمار و تحلیل‌های مطالعه', BarChart3],
+                      ['aurelius', 'اورلیوس (همراه مطالعه آفلاین)', Sparkles],
+                      ['reading_room', 'اتاق مطالعه و فضای صوتی', Volume2],
+                      ['settings', 'تنظیمات و پشتیبان‌گیری', Settings],
+                    ] as const
+                  ).map(([view, label, Icon]) => (
                     <button
-                      key={prof.id}
-                      onClick={() => setState((p) => ({ ...p, activeProfileId: prof.id }))}
-                      className={`rounded-xl border px-3.5 py-2 text-xs font-medium ${
-                        prof.id === activeProfile?.id
-                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)]'
-                      }`}
+                      key={view}
+                      onClick={() => setSecondaryView(view)}
+                      className="flex w-full items-center justify-between px-4 py-3.5 text-right transition-colors hover:bg-[var(--bg-elevated)]/60"
                     >
-                      {prof.displayName}
+                      <div className="flex items-center gap-3">
+                        <Icon className="h-[18px] w-[18px] text-[var(--accent-gold)]" />
+                        <span className="text-sm font-medium">{label}</span>
+                      </div>
+                      <ChevronLeft className="h-4 w-4 text-[var(--text-secondary)]" />
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {(
-                [
-                  ['goals', 'اهداف، چالش‌ها و دستاوردها', Target],
-                  ['stats', 'آمار و تحلیل‌های مطالعه', BarChart3],
-                  ['aurelius', 'اورلیوس (همراه مطالعه آفلاین)', Sparkles],
-                  ['reading_room', 'اتاق مطالعه و فضای صوتی', Volume2],
-                  ['settings', 'تنظیمات و پشتیبان‌گیری', Settings],
-                ] as const
-              ).map(([view, label, Icon]) => (
-                <button
-                  key={view}
-                  onClick={() => setSecondaryView(view)}
-                  className="flex items-center justify-between rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-right hover:border-[var(--accent-gold)]/50"
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon className="h-5 w-5 text-[var(--accent-gold)]" />
-                    <span className="text-sm font-medium">{label}</span>
+              </>
+            ) : (
+              <>
+                {/* Magical / Leather-bound Profile Presentation */}
+                <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+                  <div className="profile-avatar-ring mx-auto flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-[var(--accent-gold)] bg-[var(--bg-elevated)]">
+                    {activeProfile?.avatarDataUrl ? (
+                      <img
+                        src={activeProfile.avatarDataUrl}
+                        alt={activeProfile.displayName}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <User className="h-9 w-9 text-[var(--accent-gold)]" />
+                    )}
                   </div>
-                  <ChevronLeft className="h-4 w-4 text-[var(--text-secondary)]" />
-                </button>
-              ))}
-            </div>
+                  <h2 className="mt-3 text-lg font-bold">{activeProfile?.displayName || 'کاربر عزیز'}</h2>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                    {activeProfile?.nickname || 'به کتابخانه شخصی خود خوش آمدید'}
+                  </p>
+                  {activeProfile && (
+                    <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-gold)]/45 bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-gold)]">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>نمای جادویی (جلد چرمی)</span>
+                    </div>
+                  )}
+                  {!activeProfile ? (
+                    <button
+                      onClick={() => setShowCreateProfile(true)}
+                      className="mt-4 rounded-full border border-[var(--accent-gold)] px-5 py-2 text-xs font-semibold text-[var(--accent-gold)]"
+                    >
+                      ساخت اولین پروفایل
+                    </button>
+                  ) : (
+                    <div className="mt-3 flex justify-center gap-2">
+                      <button
+                        onClick={() => setEditingProfile(activeProfile)}
+                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-gold)]"
+                      >
+                        ویرایش پروفایل و عکس
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteProfile(activeProfile)}
+                        className="rounded-xl border border-[var(--border-hairline)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-danger)]"
+                      >
+                        حذف پروفایل
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="mt-5 grid grid-cols-3 gap-3">
+                    <div className="rounded-xl border border-[var(--border-magical)] bg-[var(--bg-elevated)] py-3">
+                      <BookOpen className="mx-auto mb-1 h-4 w-4 text-[var(--accent-gold)]" />
+                      <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">{n(stats.totalBooks)}</div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">کتاب‌ها</div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-magical)] bg-[var(--bg-elevated)] py-3">
+                      <Award className="mx-auto mb-1 h-4 w-4 text-[var(--accent-gold)]" />
+                      <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">
+                        {n(stats.unlockedKeys.length)}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">دستاوردها</div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-magical)] bg-[var(--bg-elevated)] py-3">
+                      <FileText className="mx-auto mb-1 h-4 w-4 text-[var(--accent-gold)]" />
+                      <div className="tabular-nums text-base font-bold text-[var(--accent-gold)]">{n(stats.totalPages)}</div>
+                      <div className="text-[11px] text-[var(--text-secondary)]">صفحات</div>
+                    </div>
+                  </div>
+                </div>
+
+                {state.profiles.length > 0 && (
+                  <div className="app-card rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+                    <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">پروفایل‌های ذخیره‌شده (ایزوله)</div>
+                    <div className="flex flex-wrap gap-2">
+                      {state.profiles.map((prof) => (
+                        <button
+                          key={prof.id}
+                          onClick={() => setState((p) => ({ ...p, activeProfileId: prof.id }))}
+                          className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                            prof.id === activeProfile?.id
+                              ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)]'
+                          }`}
+                        >
+                          <span className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full bg-black/20">
+                            {prof.avatarDataUrl ? (
+                              <img src={prof.avatarDataUrl} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              <User className="h-3 w-3" />
+                            )}
+                          </span>
+                          <span>{prof.displayName}</span>
+                          <span className="text-[10px] opacity-80">
+                            ({prof.style === 'modern' ? 'مدرن' : 'جادویی'})
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  {(
+                    [
+                      ['goals', 'اهداف، چالش‌ها و دستاوردها', Target],
+                      ['stats', 'آمار و تحلیل‌های مطالعه', BarChart3],
+                      ['aurelius', 'اورلیوس (همراه مطالعه آفلاین)', Sparkles],
+                      ['reading_room', 'اتاق مطالعه و فضای صوتی', Volume2],
+                      ['settings', 'تنظیمات و پشتیبان‌گیری', Settings],
+                    ] as const
+                  ).map(([view, label, Icon]) => (
+                    <button
+                      key={view}
+                      onClick={() => setSecondaryView(view)}
+                      className="app-card flex items-center justify-between rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-right hover:border-[var(--accent-gold)]/50"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Icon className="h-5 w-5 text-[var(--accent-gold)]" />
+                        <span className="text-sm font-medium">{label}</span>
+                      </div>
+                      <ChevronLeft className="h-4 w-4 text-[var(--text-secondary)]" />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
       </main>
@@ -1616,7 +2847,7 @@ export default function App() {
 
       {/* Session Confirmation Modal */}
       {pendingSessionConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <form
             onSubmit={handleConfirmSession}
             className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl"
@@ -1665,12 +2896,85 @@ export default function App() {
       )}
 
       {showAddBook && <AddBookModal onClose={() => setShowAddBook(false)} onSave={handleAddBook} />}
+      {showImportPdf && (
+        <ImportPdfModal
+          persianDigits={state.persianDigits}
+          existingPdfHashes={profileBooks.map((b) => b.pdfHash).filter(Boolean) as string[]}
+          onClose={() => setShowImportPdf(false)}
+          onImport={handleImportPdfBook}
+        />
+      )}
       {showCreateNote && <CreateNoteModal onClose={() => setShowCreateNote(false)} onSave={handleSaveNote} />}
       {showCreateProfile && (
-        <CreateProfileModal onClose={() => setShowCreateProfile(false)} onSave={handleCreateProfile} />
+        <CreateProfileModal
+          mode="create"
+          existingNames={state.profiles.map((p) => p.displayName)}
+          onClose={() => setShowCreateProfile(false)}
+          onSave={handleCreateProfile}
+        />
+      )}
+      {editingProfile && (
+        <CreateProfileModal
+          mode="edit"
+          initialProfile={editingProfile}
+          existingNames={state.profiles.map((p) => p.displayName)}
+          onClose={() => setEditingProfile(null)}
+          onSave={(name, nick, style, avatar) =>
+            handleUpdateProfile(editingProfile.id, name, nick, style, avatar)
+          }
+        />
+      )}
+      {confirmDeleteProfile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">حذف پروفایل</h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
+              با حذف پروفایل «{confirmDeleteProfile.displayName}»، تمام کتاب‌ها، فایل‌های PDF واردشده، یادداشت‌ها و جلسات مطالعه مربوط به این پروفایل حذف خواهند شد. آیا مطمئن هستید؟
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmDeleteProfile(null)}
+                className="rounded-xl px-4 py-2 text-sm text-[var(--text-secondary)]"
+              >
+                انصراف
+              </button>
+              <button
+                onClick={() => handleDeleteProfileConfirmed(confirmDeleteProfile)}
+                className="rounded-xl bg-[var(--accent-danger)] px-4 py-2 text-sm font-semibold text-white"
+              >
+                حذف پروفایل
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmDeleteBook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">حذف کتاب از کتابخانه</h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
+              {confirmDeleteBook.format === 'pdf'
+                ? `آیا از حذف «${confirmDeleteBook.title}» مطمئن هستید؟ تنها نسخه داخلی ذخیره شده در برنامه حذف می‌شود و فایل اصلی در دستگاه شما باقی می‌ماند.`
+                : `آیا از حذف «${confirmDeleteBook.title}» از کتابخانه مطمئن هستید؟`}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmDeleteBook(null)}
+                className="rounded-xl px-4 py-2 text-sm text-[var(--text-secondary)]"
+              >
+                انصراف
+              </button>
+              <button
+                onClick={() => handleDeleteBookConfirmed(confirmDeleteBook)}
+                className="rounded-xl bg-[var(--accent-danger)] px-4 py-2 text-sm font-semibold text-white"
+              >
+                حذف کتاب
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {showCreateGoal && <CreateGoalModal onClose={() => setShowCreateGoal(false)} onSave={handleAddGoal} />}
-      {showAndroidModal && <AndroidProjectModal onClose={() => setShowAndroidModal(false)} />}
     </div>
   );
 }

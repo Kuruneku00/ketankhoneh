@@ -5,7 +5,8 @@ import kotlinx.serialization.Serializable
 enum class BookFormat(val labelFa: String) {
     PRINTED("چاپی"),
     EBOOK("الکترونیک"),
-    AUDIOBOOK("صوتی")
+    AUDIOBOOK("صوتی"),
+    PDF("پی‌دی‌اف")
 }
 
 enum class ReadingStatus(val labelFa: String) {
@@ -63,4 +64,64 @@ enum class LibraryViewMode(val labelFa: String) {
 enum class AppThemeMode(val labelFa: String) {
     DARK("تاریک"),
     LIGHT("روشن")
+}
+
+@Serializable
+enum class ReadingWorld(
+    val titleFa: String,
+    val subtitleFa: String,
+    val badgeFa: String
+) {
+    MAGICAL_LIBRARY(
+        titleFa = "کتابخانه جادویی",
+        subtitleFa = "تالار کهن با قفسه‌های بلند چوبی و نور شمع طلایی",
+        badgeFa = "نور شمع"
+    ),
+    RAINY_READING_ROOM(
+        titleFa = "اتاق مطالعه بارانی",
+        subtitleFa = "پنجره بارانی رو به ابرهای مه‌آلود و نور گرم کهربایی",
+        badgeFa = "بارانی"
+    ),
+    CLASSIC_STUDY(
+        titleFa = "مطالعه‌گاه کلاسیک",
+        subtitleFa = "میز بلوط کهن، صندلی چرمی و چراغ مطالعه دانشگاهی",
+        badgeFa = "کلاسیک"
+    ),
+    NIGHT_OBSERVATORY(
+        titleFa = "رصدخانه شب",
+        subtitleFa = "گنبد شیشه‌ای پرستاره، نیلی نیمه‌شب و تلسکوپ برنجی",
+        badgeFa = "کیهانی"
+    )
+}
+
+@Serializable
+enum class AmbientSoundId(
+    val titleFa: String,
+    val descriptionFa: String
+) {
+    LIBRARY_QUIET("هوای آرام کتابخانه", "سکوت گرم و طنین چوبی فضا"),
+    RAIN("باران", "بارش پیوسته باران روی شیشه"),
+    THUNDER("رعد دوردست", "غرش ملایم و دوردست ابرها"),
+    FIREPLACE("شومینه", "گرمای آتش و ترق‌تروق هیزم"),
+    WIND("نسیم و باد", "وزش آرام باد شبانه"),
+    PAGE_TURN("ورق‌زدن کتاب", "صدای نرم ورق‌خوردن کاغذ"),
+    CLOCK_TICK("تیک‌تاک ساعت", "ضرب‌آهنگ آرام ساعت کلاسیک"),
+    INSTRUMENTAL("نوای آرام بی‌کلام", "هارمونی ملایم و اصیل محیطی")
+}
+
+@Serializable
+enum class AnimationIntensity(
+    val labelFa: String,
+    val scale: Float
+) {
+    OFF("خاموش", 0f),
+    SUBTLE("ملایم", 0.55f),
+    FULL("کامل", 1.0f)
+}
+
+@Serializable
+enum class EnvironmentTimePhase(val labelFa: String) {
+    DAY("روز"),
+    EVENING("عصر"),
+    NIGHT("شب")
 }

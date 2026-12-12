@@ -1,5 +1,17 @@
 export type ThemeMode = 'dark' | 'light';
-export type BookFormat = 'printed' | 'ebook' | 'audiobook';
+export type ReadingWorldId = 'magical' | 'rainy' | 'classic' | 'observatory';
+export type EnvironmentTimePhase = 'day' | 'evening' | 'night';
+export type AnimationIntensity = 'off' | 'subtle' | 'full';
+export type AmbientSoundId =
+  | 'library_quiet'
+  | 'rain'
+  | 'thunder'
+  | 'fireplace'
+  | 'wind'
+  | 'page_turn'
+  | 'clock_tick'
+  | 'instrumental';
+export type BookFormat = 'printed' | 'ebook' | 'audiobook' | 'pdf';
 export type ReadingStatus = 'not_started' | 'currently_reading' | 'paused' | 'abandoned' | 'completed';
 export type NoteType = 'personal_note' | 'favorite_quotation' | 'idea_reflection' | 'review';
 export type GoalType = 'daily_pages' | 'daily_minutes' | 'monthly_books' | 'annual_books';
@@ -10,6 +22,7 @@ export interface UserProfile {
   displayName: string;
   nickname: string;
   style: 'magical' | 'modern';
+  avatarDataUrl?: string;
   createdAt: number;
 }
 
@@ -24,6 +37,10 @@ export interface BookItem {
   totalPages: number;
   currentPage: number;
   coverDataUrl?: string;
+  pdfStorageKey?: string;
+  pdfFileName?: string;
+  pdfFileSizeBytes?: number;
+  pdfHash?: string;
   status: ReadingStatus;
   isFavorite: boolean;
   rating: number;
@@ -73,6 +90,17 @@ export interface DiaryEntry {
 
 export interface AppState {
   theme: ThemeMode;
+  readingWorld: ReadingWorldId;
+  animationIntensity: AnimationIntensity;
+  worldAnimationsEnabled: boolean;
+  particlesEnabled: boolean;
+  lightingEffectsEnabled: boolean;
+  rainIntensity: number;
+  rainLightningEnabled: boolean;
+  ambientMasterVolume: number;
+  ambientMuted: boolean;
+  soundChannelEnabled: Record<AmbientSoundId, boolean>;
+  soundChannelVolume: Record<AmbientSoundId, number>;
   persianDigits: boolean;
   fontScale: number;
   profiles: UserProfile[];

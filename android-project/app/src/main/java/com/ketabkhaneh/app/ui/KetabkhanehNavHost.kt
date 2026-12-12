@@ -6,10 +6,12 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.ketabkhaneh.app.designsystem.LocalKetabkhanehColors
+import com.ketabkhaneh.app.designsystem.ReadingWorldBackdrop
 import com.ketabkhaneh.app.ui.screens.*
 
 sealed class AppRoute(val route: String, val label: String = "") {
@@ -28,6 +30,9 @@ sealed class AppRoute(val route: String, val label: String = "") {
     data object BookDetail : AppRoute("book_detail/{bookId}") {
         fun create(bookId: Long) = "book_detail/$bookId"
     }
+    data object PdfReader : AppRoute("pdf_reader/{bookId}") {
+        fun create(bookId: Long) = "pdf_reader/$bookId"
+    }
 }
 
 @Composable
@@ -38,6 +43,7 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
     val profiles by viewModel.profiles.collectAsState()
     val activeProfile by viewModel.activeProfile.collectAsState()
     val books by viewModel.books.collectAsState()
+    val pdfStorageBytes by viewModel.pdfStorageBytes.collectAsState()
     val sessions by viewModel.sessions.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val goals by viewModel.goals.collectAsState()
@@ -46,12 +52,17 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
     val diaryEntries by viewModel.diaryEntries.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val timerState by viewModel.timerState.collectAsState()
+    val sleepTimerMinutes by viewModel.sleepTimerMinutes.collectAsState()
+    val sleepTimerRemainingSeconds by viewModel.sleepTimerRemainingSeconds.collectAsState()
+    val pageTurnTrigger by viewModel.pageTurnTrigger.collectAsState()
+    val environmentTimePhase by viewModel.environmentTimePhase.collectAsState()
+    val systemReducedOrBatterySave by viewModel.systemReducedOrBatterySave.collectAsState()
+    val effectiveReducedMotion = prefs.reducedMotion || systemReducedOrBatterySave
 
     var openAddBookOnLibrary by remember { mutableStateOf(false) }
 
     if (!prefs.onboardingCompleted) {
         OnboardingScreen(
-            onToggleTheme = viewModel::toggleTheme,
             onComplete = viewModel::completeOnboarding
         )
         return
@@ -67,9 +78,18 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
         AppRoute.Profile
     )
 
+    ReadingWorldBackdrop(
+        animationIntensity = prefs.animationIntensity,
+        particlesEnabled = prefs.particlesEnabled,
+        lightingEffectsEnabled = prefs.lightingEffectsEnabled,
+        rainIntensity = prefs.rainIntensity,
+        reducedMotion = effectiveReducedMotion,
+        lightningEnabled = prefs.rainLightningEnabled,
+        pageTurnTrigger = pageTurnTrigger
+    ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = c.background,
+        containerColor = Color.Transparent,
         bottomBar = {
             if (currentRoute in bottomNavRoutes.map { it.route }) {
                 NavigationBar(containerColor = c.surface) {
@@ -115,6 +135,7 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                     stats = stats,
                     diaryEntries = diaryEntries,
                     prefs = prefs,
+                    effectiveReducedMotion = effectiveReducedMotion,
                     onToggleTheme = viewModel::toggleTheme,
                     onOpenSearch = { navController.navigate(AppRoute.Search.route) },
                     onNavigateLibrary = { navController.navigate(AppRoute.Library.route) },
@@ -126,7 +147,8 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                         navController.navigate(AppRoute.Library.route)
                     },
                     onOpenBookDetail = { id -> navController.navigate(AppRoute.BookDetail.create(id)) },
-                    onOpenAurelius = { navController.navigate(AppRoute.Aurelius.route) }
+                    onOpenAurelius = { navController.navigate(AppRoute.Aurelius.route) },
+                    onHeroInteract = viewModel::triggerPageTurnEffect
                 )
             }
             composable(AppRoute.Library.route) {
@@ -134,7 +156,10 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                     books = books,
                     prefs = prefs,
                     onAddBook = viewModel::addBook,
+                    onInspectPdfUri = viewModel::inspectPdfUri,
+                    onImportPdfBook = viewModel::importPdfBook,
                     onOpenBookDetail = { id -> navController.navigate(AppRoute.BookDetail.create(id)) },
+                    onOpenPdfReader = { id -> navController.navigate(AppRoute.PdfReader.create(id)) },
                     onOpenSearch = { navController.navigate(AppRoute.Search.route) },
                     showAddDialogInitially = openAddBookOnLibrary,
                     onDismissInitialAdd = { openAddBookOnLibrary = false }
@@ -170,7 +195,10 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                     stats = stats,
                     unlockedAchievementCount = achievements.size,
                     prefs = prefs,
-                    onCreateProfile = viewModel::createProfile,
+                    onCreateProfile = viewModel::createProfileValidated,
+                    onUpdateProfile = viewModel::updateProfileValidated,
+                    onUpdateProfilePhoto = viewModel::updateActiveProfilePhoto,
+                    onDeleteProfile = viewModel::deleteProfile,
                     onSwitchProfile = viewModel::switchProfile,
                     onOpenGoals = { navController.navigate(AppRoute.Goals.route) },
                     onOpenStats = { navController.navigate(AppRoute.Stats.route) },
@@ -190,6 +218,7 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
             composable(AppRoute.Settings.route) {
                 SettingsScreen(
                     prefs = prefs,
+                    pdfStorageBytes = pdfStorageBytes,
                     onToggleTheme = viewModel::toggleTheme,
                     onTogglePersianDigits = viewModel::setPersianDigits,
                     onFontScaleChange = viewModel::setFontScale,
@@ -215,7 +244,27 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                 AureliusScreen(onAsk = viewModel::askAurelius, onBack = { navController.popBackStack() })
             }
             composable(AppRoute.ReadingRoom.route) {
-                ReadingRoomScreen(onBack = { navController.popBackStack() })
+                ReadingRoomScreen(
+                    prefs = prefs,
+                    environmentTimePhase = environmentTimePhase,
+                    effectiveReducedMotion = effectiveReducedMotion,
+                    sleepTimerMinutes = sleepTimerMinutes,
+                    sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+                    onSelectWorld = viewModel::selectReadingWorld,
+                    onSelectAnimationIntensity = viewModel::setAnimationIntensity,
+                    onToggleParticles = viewModel::setParticlesEnabled,
+                    onToggleLightingEffects = viewModel::setLightingEffectsEnabled,
+                    onRainIntensityChange = viewModel::setRainIntensity,
+                    onToggleRainLightning = viewModel::setRainLightningEnabled,
+                    onTriggerPageTurn = viewModel::triggerPageTurnEffect,
+                    onTogglePlayPause = viewModel::toggleAmbientAudioPlaying,
+                    onToggleMute = viewModel::toggleAmbientAudioMuted,
+                    onMasterVolumeChange = viewModel::setAmbientMasterVolume,
+                    onToggleSoundChannel = viewModel::setSoundChannelEnabled,
+                    onSoundVolumeChange = viewModel::setSoundChannelVolume,
+                    onSelectSleepTimer = viewModel::setAmbientSleepTimer,
+                    onBack = { navController.popBackStack() }
+                )
             }
             composable(AppRoute.Diary.route) {
                 DiaryScreen(entries = diaryEntries, prefs = prefs, onBack = { navController.popBackStack() })
@@ -237,9 +286,25 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                         viewModel.selectTimerBook(it)
                         navController.navigate(AppRoute.Timer.route)
                     },
+                    onOpenPdfReader = { id -> navController.navigate(AppRoute.PdfReader.create(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = AppRoute.PdfReader.route,
+                arguments = listOf(navArgument("bookId") { type = NavType.LongType })
+            ) { entry ->
+                val bookId = entry.arguments?.getLong("bookId") ?: -1L
+                val book = books.firstOrNull { it.id == bookId }
+                PdfReaderScreen(
+                    book = book,
+                    pdfStorage = viewModel.pdfStorage,
+                    prefs = prefs,
+                    onSaveProgress = viewModel::savePdfProgress,
                     onBack = { navController.popBackStack() }
                 )
             }
         }
+    }
     }
 }

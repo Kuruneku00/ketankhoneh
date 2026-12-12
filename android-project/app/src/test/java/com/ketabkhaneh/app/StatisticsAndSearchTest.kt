@@ -6,6 +6,9 @@ import com.ketabkhaneh.app.core.PersianDigits
 import com.ketabkhaneh.app.core.StatisticsCalculator
 import com.ketabkhaneh.app.database.*
 import com.ketabkhaneh.app.search.OfflineSearchEngine
+import com.ketabkhaneh.app.ui.screens.LibraryFilter
+import com.ketabkhaneh.app.ui.screens.filterLibraryBooks
+import com.ketabkhaneh.app.ui.screens.filterNotebookNotes
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -63,5 +66,34 @@ class StatisticsAndSearchTest {
     fun persianDigitsFormatsClockCorrectly() {
         assertEquals("۰۰:۰۰", PersianDigits.formatTimerClock(0L, true))
         assertEquals("05:09", PersianDigits.formatTimerClock(309L, false))
+    }
+
+    @Test
+    fun libraryFiltersReturnExactSubsetsForAllOptions() {
+        val books = listOf(
+            BookEntity(id = 1, profileId = 1, libraryId = 1, title = "بوف کور", status = ReadingStatus.CURRENTLY_READING),
+            BookEntity(id = 2, profileId = 1, libraryId = 1, title = "شازده کوچولو", status = ReadingStatus.COMPLETED, isFavorite = true),
+            BookEntity(id = 3, profileId = 1, libraryId = 1, title = "رساله منطق", format = BookFormat.PDF, status = ReadingStatus.NOT_STARTED)
+        )
+        assertEquals(3, filterLibraryBooks(books, LibraryFilter.ALL).size)
+        assertEquals(listOf(1L), filterLibraryBooks(books, LibraryFilter.READING).map { it.id })
+        assertEquals(listOf(2L), filterLibraryBooks(books, LibraryFilter.COMPLETED).map { it.id })
+        assertEquals(listOf(3L), filterLibraryBooks(books, LibraryFilter.PDF).map { it.id })
+        assertEquals(listOf(2L), filterLibraryBooks(books, LibraryFilter.FAVORITES).map { it.id })
+    }
+
+    @Test
+    fun notebookFiltersReturnExactSubsetsForAllNoteTypes() {
+        val notes = listOf(
+            NoteEntity(id = 1, profileId = 1, type = NoteType.PERSONAL_NOTE, content = "یادداشت اول"),
+            NoteEntity(id = 2, profileId = 1, type = NoteType.FAVORITE_QUOTATION, content = "نقل‌قول اول"),
+            NoteEntity(id = 3, profileId = 1, type = NoteType.IDEA_REFLECTION, content = "ایده اول"),
+            NoteEntity(id = 4, profileId = 1, type = NoteType.REVIEW, content = "نقد اول")
+        )
+        assertEquals(4, filterNotebookNotes(notes, null).size)
+        assertEquals(listOf(1L), filterNotebookNotes(notes, NoteType.PERSONAL_NOTE).map { it.id })
+        assertEquals(listOf(2L), filterNotebookNotes(notes, NoteType.FAVORITE_QUOTATION).map { it.id })
+        assertEquals(listOf(3L), filterNotebookNotes(notes, NoteType.IDEA_REFLECTION).map { it.id })
+        assertEquals(listOf(4L), filterNotebookNotes(notes, NoteType.REVIEW).map { it.id })
     }
 }

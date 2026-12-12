@@ -1,19 +1,15 @@
 package com.ketabkhaneh.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ketabkhaneh.app.core.JalaliCalendar
@@ -21,6 +17,16 @@ import com.ketabkhaneh.app.database.NoteEntity
 import com.ketabkhaneh.app.database.NoteType
 import com.ketabkhaneh.app.designsystem.*
 import com.ketabkhaneh.app.settings.AppPreferences
+
+private fun NoteType.shortLabelFa(): String = when (this) {
+    NoteType.PERSONAL_NOTE -> "یادداشت"
+    NoteType.FAVORITE_QUOTATION -> "نقل‌قول"
+    NoteType.IDEA_REFLECTION -> "ایده"
+    NoteType.REVIEW -> "نقد"
+}
+
+fun filterNotebookNotes(notes: List<NoteEntity>, selectedType: NoteType?): List<NoteEntity> =
+    if (selectedType == null) notes else notes.filter { it.type == selectedType }
 
 @Composable
 fun NotebookScreen(
@@ -34,12 +40,28 @@ fun NotebookScreen(
     var selectedTab by remember { mutableStateOf<NoteType?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
+    val filterOptions = remember {
+        listOf(
+            SegmentedFilterOption<NoteType?>(
+                value = null,
+                label = "همه",
+                accessibilityLabel = "همه یادداشت‌ها"
+            )
+        ) + NoteType.entries.map { type ->
+            SegmentedFilterOption<NoteType?>(
+                value = type,
+                label = type.shortLabelFa(),
+                accessibilityLabel = type.labelFa
+            )
+        }
+    }
+
     val filtered = remember(notes, selectedTab) {
-        if (selectedTab == null) notes else notes.filter { it.type == selectedTab }
+        filterNotebookNotes(notes, selectedTab)
     }
 
     Scaffold(
-        containerColor = c.background,
+        containerColor = Color.Transparent,
         floatingActionButton = {
             if (notes.isNotEmpty()) {
                 FloatingActionButton(
@@ -76,17 +98,12 @@ fun NotebookScreen(
                 }
             }
 
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    NoteTabChip("همه", selectedTab == null) { selectedTab = null }
-                }
-                items(NoteType.entries) { type ->
-                    NoteTabChip(type.labelFa, selectedTab == type) { selectedTab = type }
-                }
-            }
+            SegmentedFilterBar(
+                options = filterOptions,
+                selected = selectedTab,
+                onSelect = { selectedTab = it },
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
 
             Spacer(Modifier.height(12.dp))
 
@@ -160,24 +177,6 @@ fun NotebookScreen(
 }
 
 @Composable
-private fun NoteTabChip(label: String, active: Boolean, onClick: () -> Unit) {
-    val c = LocalKetabkhanehColors.current
-    Surface(
-        modifier = Modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) c.primaryGold else c.surface,
-        border = BorderStroke(1.dp, if (active) c.primaryGold else c.hairlineBorder)
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) c.background else c.primaryText
-        )
-    }
-}
-
-@Composable
 private fun CreateNoteDialog(
     onDismiss: () -> Unit,
     onSave: (NoteType, String, String, String, Int?, String) -> Unit
@@ -189,22 +188,31 @@ private fun CreateNoteDialog(
     var authorName by remember { mutableStateOf("") }
     var pageText by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
+    val typeOptions = remember {
+        NoteType.entries.map { item ->
+            SegmentedFilterOption(
+                value = item,
+                label = item.shortLabelFa(),
+                accessibilityLabel = item.labelFa
+            )
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
+        titleContentColor = c.primaryText,
+        textContentColor = c.secondaryText,
+        tonalElevation = 0.dp,
         title = { Text("ثبت در دفترچه") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(NoteType.entries) { item ->
-                        FilterChip(
-                            selected = type == item,
-                            onClick = { type = item },
-                            label = { Text(item.labelFa) }
-                        )
-                    }
-                }
+                SegmentedFilterBar(
+                    options = typeOptions,
+                    selected = type,
+                    onSelect = { type = it },
+                    itemHeight = 38.dp
+                )
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },

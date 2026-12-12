@@ -1,7 +1,12 @@
 package com.ketabkhaneh.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,14 +20,75 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.ketabkhaneh.app.core.*
 import com.ketabkhaneh.app.database.*
 import com.ketabkhaneh.app.designsystem.*
 import com.ketabkhaneh.app.search.SearchResultsBundle
 import com.ketabkhaneh.app.settings.AppPreferences
+import kotlinx.coroutines.launch
+import java.io.File
+
+@Composable
+fun ProfileAvatarView(
+    avatarPath: String?,
+    previewUri: Uri? = null,
+    size: Dp = 84.dp,
+    styleOverride: ProfilePresentationStyle? = null
+) {
+    val c = LocalKetabkhanehColors.current
+    val activeStyle = styleOverride ?: LocalProfileStyle.current
+    val isMagical = activeStyle == ProfilePresentationStyle.MAGICAL
+    val hasLocalFile = !avatarPath.isNullOrBlank() && File(avatarPath).exists()
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(c.surface)
+            .border(
+                width = if (isMagical) 2.dp else 1.dp,
+                color = if (isMagical) c.primaryGold.copy(alpha = 0.78f) else c.hairlineBorder,
+                shape = CircleShape
+            )
+            .then(
+                if (isMagical) {
+                    Modifier
+                        .padding(3.dp)
+                        .border(0.75.dp, c.primaryGold.copy(alpha = 0.35f), CircleShape)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            previewUri != null -> AsyncImage(
+                model = previewUri,
+                contentDescription = "پیش‌نمایش تصویر پروفایل",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            hasLocalFile -> AsyncImage(
+                model = File(avatarPath!!),
+                contentDescription = "تصویر پروفایل",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> Icon(
+                imageVector = Icons.Outlined.Person,
+                contentDescription = null,
+                tint = c.primaryGold,
+                modifier = Modifier.size(size * 0.48f)
+            )
+        }
+    }
+}
 
 @Composable
 fun ProfileScreen(
@@ -31,7 +97,10 @@ fun ProfileScreen(
     stats: ReadingStatsSummary,
     unlockedAchievementCount: Int,
     prefs: AppPreferences,
-    onCreateProfile: (String, String, ProfilePresentationStyle) -> Unit,
+    onCreateProfile: suspend (String, String, ProfilePresentationStyle, Uri?) -> Result<Long>,
+    onUpdateProfile: suspend (UserProfileEntity, String, String, ProfilePresentationStyle, Uri?, Boolean) -> Result<Unit>,
+    onUpdateProfilePhoto: (Uri?) -> Unit,
+    onDeleteProfile: (UserProfileEntity) -> Unit,
     onSwitchProfile: (Long) -> Unit,
     onOpenGoals: () -> Unit,
     onOpenStats: () -> Unit,
@@ -41,12 +110,21 @@ fun ProfileScreen(
     onOpenDiary: () -> Unit
 ) {
     val c = LocalKetabkhanehColors.current
-    var showProfileDialog by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+    var deletingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+    var pendingPhotoPreviewUri by remember { mutableStateOf<Uri?>(null) }
+
+    val quickPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) pendingPhotoPreviewUri = uri
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background),
+            .background(Color.Transparent),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)
     ) {
         item {
@@ -59,114 +137,609 @@ fun ProfileScreen(
                     Icon(Icons.Outlined.Settings, contentDescription = "تنظیمات", tint = c.primaryText)
                 }
                 Text("پروفایل", style = MaterialTheme.typography.headlineMedium, color = c.primaryText)
-                IconButton(onClick = { showProfileDialog = true }) {
+                IconButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Outlined.PersonAdd, contentDescription = "افزودن پروفایل", tint = c.primaryGold)
                 }
             }
 
             Spacer(Modifier.height(16.dp))
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(c.surface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Person, contentDescription = null, tint = c.primaryGold, modifier = Modifier.size(40.dp))
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = activeProfile?.displayName ?: "کاربر عزیز",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.primaryText
+            val activeStyle = activeProfile?.presentationStyle ?: LocalProfileStyle.current
+            val isModernStyle = activeStyle == ProfilePresentationStyle.MODERN
+
+            if (isModernStyle) {
+                ModernProfileHeaderCard(
+                    activeProfile = activeProfile,
+                    onCreateProfile = { showCreateDialog = true },
+                    onPickPhoto = {
+                        quickPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemovePhoto = { onUpdateProfilePhoto(null) },
+                    onEditProfile = { editingProfile = activeProfile },
+                    onDeleteProfile = { deletingProfile = activeProfile }
                 )
-                Text(
-                    text = if (activeProfile != null) activeProfile.presentationStyle.labelFa else "به کتابخانه شخصی خود خوش آمدید",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.secondaryText
+            } else {
+                MagicalProfileHeaderCard(
+                    activeProfile = activeProfile,
+                    onCreateProfile = { showCreateDialog = true },
+                    onPickPhoto = {
+                        quickPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemovePhoto = { onUpdateProfilePhoto(null) },
+                    onEditProfile = { editingProfile = activeProfile },
+                    onDeleteProfile = { deletingProfile = activeProfile }
                 )
-                if (activeProfile == null) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = { showProfileDialog = true }) {
-                        Text("ساخت پروفایل شخصی", color = c.primaryGold)
-                    }
-                }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (isModernStyle) 14.dp else 20.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ProfileStatTile("کتاب‌ها", PersianDigits.formatNumber(stats.totalBooks, prefs.usePersianDigits), Icons.Outlined.MenuBook, Modifier.weight(1f))
-                ProfileStatTile("دستاوردها", PersianDigits.formatNumber(unlockedAchievementCount, prefs.usePersianDigits), Icons.Outlined.EmojiEvents, Modifier.weight(1f))
-                ProfileStatTile("صفحات", PersianDigits.formatNumber(stats.totalPagesRead, prefs.usePersianDigits), Icons.Outlined.AutoStories, Modifier.weight(1f))
+            if (isModernStyle) {
+                ModernProfileStatStrip(
+                    booksCount = PersianDigits.formatNumber(stats.totalBooks, prefs.usePersianDigits),
+                    achievementsCount = PersianDigits.formatNumber(unlockedAchievementCount, prefs.usePersianDigits),
+                    pagesCount = PersianDigits.formatNumber(stats.totalPagesRead, prefs.usePersianDigits)
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProfileStatTile("کتاب‌ها", PersianDigits.formatNumber(stats.totalBooks, prefs.usePersianDigits), Icons.Outlined.MenuBook, Modifier.weight(1f))
+                    ProfileStatTile("دستاوردها", PersianDigits.formatNumber(unlockedAchievementCount, prefs.usePersianDigits), Icons.Outlined.EmojiEvents, Modifier.weight(1f))
+                    ProfileStatTile("صفحات", PersianDigits.formatNumber(stats.totalPagesRead, prefs.usePersianDigits), Icons.Outlined.AutoStories, Modifier.weight(1f))
+                }
             }
 
             Spacer(Modifier.height(18.dp))
         }
 
-        if (allProfiles.size > 1) {
+        if (allProfiles.isNotEmpty()) {
+            val isModernStyle = (activeProfile?.presentationStyle ?: LocalProfileStyle.current) == ProfilePresentationStyle.MODERN
             item {
-                Text("تغییر پروفایل", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
-                Spacer(Modifier.height(8.dp))
-                allProfiles.forEach { profile ->
-                    EditorialCard(
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        onClick = { onSwitchProfile(profile.id) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("پروفایل‌های ذخیره‌شده", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
+                    TextButton(onClick = { showCreateDialog = true }) {
+                        Text("+ جدید", color = c.primaryGold)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                if (isModernStyle) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.hairlineBorder)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column {
+                            allProfiles.forEachIndexed { idx, profile ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSwitchProfile(profile.id) }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        ProfileAvatarView(
+                                            avatarPath = profile.avatarPath,
+                                            size = 36.dp,
+                                            styleOverride = profile.presentationStyle
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column {
+                                            Text(profile.displayName, color = c.primaryText, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                text = if (profile.nickname.isNotBlank()) {
+                                                    "${profile.nickname} · ${profile.presentationStyle.labelFa}"
+                                                } else {
+                                                    profile.presentationStyle.labelFa
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.secondaryText
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (profile.id == activeProfile?.id) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(c.primaryGold)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("فعال", color = c.primaryGold, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        IconButton(onClick = { editingProfile = profile }) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = "ویرایش", tint = c.secondaryText, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                if (idx < allProfiles.lastIndex) {
+                                    HorizontalDivider(color = c.hairlineBorder, thickness = 0.8.dp)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    allProfiles.forEach { profile ->
+                        EditorialCard(
+                            modifier = Modifier.padding(bottom = 8.dp),
+                            onClick = { onSwitchProfile(profile.id) }
                         ) {
-                            Text(profile.displayName, color = c.primaryText)
-                            if (profile.id == activeProfile?.id) {
-                                Text("فعال", color = c.primaryGold, style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    ProfileAvatarView(
+                                        avatarPath = profile.avatarPath,
+                                        size = 40.dp,
+                                        styleOverride = profile.presentationStyle
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(profile.displayName, color = c.primaryText, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            text = if (profile.nickname.isNotBlank()) {
+                                                "${profile.nickname} · ${profile.presentationStyle.labelFa}"
+                                            } else {
+                                                profile.presentationStyle.labelFa
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.secondaryText
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (profile.id == activeProfile?.id) {
+                                        Text("فعال", color = c.primaryGold, style = MaterialTheme.typography.labelMedium)
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    IconButton(onClick = { editingProfile = profile }) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = "ویرایش", tint = c.secondaryText, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
 
         item {
-            ProfileMenuRow("اهداف و چالش‌ها", Icons.Outlined.TrackChanges, onOpenGoals)
-            ProfileMenuRow("آمار و تحلیل‌ها", Icons.Outlined.BarChart, onOpenStats)
-            ProfileMenuRow("اورلیوس (همراه مطالعه آفلاین)", Icons.Outlined.AutoAwesome, onOpenAurelius)
-            ProfileMenuRow("اتاق مطالعه و فضای صوتی", Icons.Outlined.NightsStay, onOpenReadingRoom)
-            ProfileMenuRow("خاطرات و خط زمانی مطالعه", Icons.Outlined.Timeline, onOpenDiary)
-            ProfileMenuRow("تنظیمات و پشتیبان‌گیری", Icons.Outlined.Settings, onOpenSettings)
+            val isModernStyle = (activeProfile?.presentationStyle ?: LocalProfileStyle.current) == ProfilePresentationStyle.MODERN
+            val menuItems = listOf(
+                Triple("اهداف و چالش‌ها", Icons.Outlined.TrackChanges, onOpenGoals),
+                Triple("آمار و تحلیل‌ها", Icons.Outlined.BarChart, onOpenStats),
+                Triple("اورلیوس (همراه مطالعه آفلاین)", Icons.Outlined.AutoAwesome, onOpenAurelius),
+                Triple("اتاق مطالعه و فضای صوتی", Icons.Outlined.NightsStay, onOpenReadingRoom),
+                Triple("خاطرات و خط زمانی مطالعه", Icons.Outlined.Timeline, onOpenDiary),
+                Triple("تنظیمات و پشتیبان‌گیری", Icons.Outlined.Settings, onOpenSettings)
+            )
+            if (isModernStyle) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.hairlineBorder)
+                ) {
+                    Column {
+                        menuItems.forEachIndexed { idx, (title, icon, action) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = action)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(icon, contentDescription = null, tint = c.primaryGold, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(title, style = MaterialTheme.typography.bodyLarge, color = c.primaryText)
+                                }
+                                Icon(Icons.Outlined.ChevronLeft, contentDescription = null, tint = c.secondaryText, modifier = Modifier.size(18.dp))
+                            }
+                            if (idx < menuItems.lastIndex) {
+                                HorizontalDivider(color = c.hairlineBorder, thickness = 0.8.dp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                menuItems.forEach { (title, icon, action) ->
+                    ProfileMenuRow(title, icon, action)
+                }
+            }
             Spacer(Modifier.height(80.dp))
         }
     }
 
-    if (showProfileDialog) {
-        CreateProfileDialog(
-            onDismiss = { showProfileDialog = false },
-            onCreate = { name, nick, style ->
-                onCreateProfile(name, nick, style)
-                showProfileDialog = false
+    if (showCreateDialog) {
+        ProfileFormDialog(
+            title = "ایجاد پروفایل جدید",
+            confirmLabel = "ایجاد پروفایل",
+            initialName = "",
+            initialNickname = "",
+            initialStyle = ProfilePresentationStyle.MAGICAL,
+            existingAvatarPath = null,
+            onDismiss = { showCreateDialog = false },
+            onSubmit = { name, nick, style, photoUri, _ ->
+                onCreateProfile(name, nick, style, photoUri).map { Unit }
+            }
+        )
+    }
+
+    editingProfile?.let { target ->
+        ProfileFormDialog(
+            title = "ویرایش پروفایل",
+            confirmLabel = "ذخیره تغییرات",
+            initialName = target.displayName,
+            initialNickname = target.nickname,
+            initialStyle = target.presentationStyle,
+            existingAvatarPath = target.avatarPath,
+            onDismiss = { editingProfile = null },
+            onSubmit = { name, nick, style, photoUri, removePhoto ->
+                onUpdateProfile(target, name, nick, style, photoUri, removePhoto)
+            }
+        )
+    }
+
+    pendingPhotoPreviewUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingPhotoPreviewUri = null },
+            containerColor = c.surface,
+            titleContentColor = c.primaryText,
+            textContentColor = c.secondaryText,
+            tonalElevation = 0.dp,
+            title = { Text("پیش‌نمایش تصویر پروفایل", color = c.primaryText) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ProfileAvatarView(avatarPath = null, previewUri = uri, size = 120.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("آیا مایل به ذخیره این تصویر برای پروفایل خود هستید؟", color = c.secondaryText)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateProfilePhoto(uri)
+                        pendingPhotoPreviewUri = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
+                ) { Text("تایید و ذخیره") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPhotoPreviewUri = null }) { Text("انصراف", color = c.secondaryText) }
+            }
+        )
+    }
+
+    deletingProfile?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingProfile = null },
+            containerColor = c.surface,
+            titleContentColor = c.primaryText,
+            textContentColor = c.secondaryText,
+            tonalElevation = 0.dp,
+            title = { Text("حذف پروفایل", color = c.primaryText) },
+            text = {
+                Text(
+                    "با حذف پروفایل «${target.displayName}»، تمام کتاب‌ها، یادداشت‌ها، فایل‌های PDF واردشده و جلسات مطالعه مربوط به این پروفایل نیز حذف می‌شوند. آیا مطمئن هستید؟",
+                    color = c.secondaryText
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteProfile(target)
+                        deletingProfile = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.danger, contentColor = c.background)
+                ) { Text("حذف پروفایل") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingProfile = null }) { Text("انصراف", color = c.secondaryText) }
             }
         )
     }
 }
 
 @Composable
-private fun ProfileStatTile(label: String, value: String, icon: ImageVector, modifier: Modifier) {
+private fun MagicalProfileHeaderCard(
+    activeProfile: UserProfileEntity?,
+    onCreateProfile: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    onEditProfile: () -> Unit,
+    onDeleteProfile: () -> Unit
+) {
+    val c = LocalKetabkhanehColors.current
+    EditorialCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                contentAlignment = Alignment.BottomEnd,
+                modifier = Modifier.clickable(enabled = activeProfile != null, onClick = onPickPhoto)
+            ) {
+                ProfileAvatarView(
+                    avatarPath = activeProfile?.avatarPath,
+                    size = 88.dp,
+                    styleOverride = ProfilePresentationStyle.MAGICAL
+                )
+                if (activeProfile != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(c.primaryGold)
+                            .border(1.5.dp, c.background, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoCamera,
+                            contentDescription = "تغییر تصویر پروفایل",
+                            tint = c.background,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = activeProfile?.displayName ?: "کاربر عزیز",
+                style = MaterialTheme.typography.titleLarge,
+                color = c.primaryText
+            )
+            Text(
+                text = activeProfile?.nickname?.takeIf { it.isNotBlank() } ?: "به کتابخانه شخصی خود خوش آمدید",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.secondaryText
+            )
+            if (activeProfile != null) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.elevatedSurface,
+                    border = BorderStroke(1.dp, c.primaryGold.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoStories,
+                            contentDescription = null,
+                            tint = c.primaryGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = ProfilePresentationStyle.MAGICAL.labelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.primaryGold
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            if (activeProfile == null) {
+                Button(
+                    onClick = onCreateProfile,
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
+                ) {
+                    Text("ساخت پروفایل شخصی")
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPickPhoto) {
+                        Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (activeProfile.avatarPath != null) "تغییر عکس" else "افزودن عکس")
+                    }
+                    if (activeProfile.avatarPath != null) {
+                        TextButton(onClick = onRemovePhoto) {
+                            Text("حذف عکس", color = c.secondaryText)
+                        }
+                    }
+                    IconButton(onClick = onEditProfile) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "ویرایش پروفایل", tint = c.primaryGold)
+                    }
+                    IconButton(onClick = onDeleteProfile) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف پروفایل", tint = c.danger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModernProfileHeaderCard(
+    activeProfile: UserProfileEntity?,
+    onCreateProfile: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    onEditProfile: () -> Unit,
+    onDeleteProfile: () -> Unit
+) {
     val c = LocalKetabkhanehColors.current
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
         color = c.surface,
-        border = BorderStroke(1.dp, c.hairlineBorder)
+        border = BorderStroke(1.dp, c.hairlineBorder),
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    contentAlignment = Alignment.BottomEnd,
+                    modifier = Modifier.clickable(enabled = activeProfile != null, onClick = onPickPhoto)
+                ) {
+                    ProfileAvatarView(
+                        avatarPath = activeProfile?.avatarPath,
+                        size = 64.dp,
+                        styleOverride = ProfilePresentationStyle.MODERN
+                    )
+                    if (activeProfile != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(c.primaryGold)
+                                .border(1.5.dp, c.surface, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = "تغییر تصویر پروفایل",
+                                tint = c.background,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeProfile?.displayName ?: "کاربر عزیز",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = c.primaryText
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = activeProfile?.nickname?.takeIf { it.isNotBlank() } ?: "کتابخانه شخصی شما",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.secondaryText
+                    )
+                    if (activeProfile != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = ProfilePresentationStyle.MODERN.labelFa,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.primaryGold
+                        )
+                    }
+                }
+                if (activeProfile != null) {
+                    IconButton(onClick = onEditProfile) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "ویرایش پروفایل", tint = c.primaryText)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = c.hairlineBorder, thickness = 0.8.dp)
+            Spacer(Modifier.height(10.dp))
+
+            if (activeProfile == null) {
+                Button(
+                    onClick = onCreateProfile,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
+                ) {
+                    Text("ساخت پروفایل شخصی")
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onPickPhoto, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                            Icon(Icons.Outlined.Image, contentDescription = null, tint = c.primaryGold, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (activeProfile.avatarPath != null) "تغییر عکس" else "انتخاب عکس", color = c.primaryGold)
+                        }
+                        if (activeProfile.avatarPath != null) {
+                            TextButton(onClick = onRemovePhoto, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                Text("حذف عکس", color = c.secondaryText)
+                            }
+                        }
+                    }
+                    TextButton(onClick = onDeleteProfile, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = c.danger, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("حذف", color = c.danger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModernProfileStatStrip(
+    booksCount: String,
+    achievementsCount: String,
+    pagesCount: String
+) {
+    val c = LocalKetabkhanehColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.hairlineBorder),
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModernStatCell("کتاب‌ها", booksCount, Modifier.weight(1f))
+            VerticalDivider(color = c.hairlineBorder, thickness = 0.8.dp, modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp))
+            ModernStatCell("دستاوردها", achievementsCount, Modifier.weight(1f))
+            VerticalDivider(color = c.hairlineBorder, thickness = 0.8.dp, modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp))
+            ModernStatCell("صفحات", pagesCount, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ModernStatCell(label: String, value: String, modifier: Modifier) {
+    val c = LocalKetabkhanehColors.current
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = c.primaryText, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = c.secondaryText)
+    }
+}
+
+@Composable
+private fun ProfileStatTile(label: String, value: String, icon: ImageVector, modifier: Modifier) {
+    val c = LocalKetabkhanehColors.current
+    val isMagical = LocalProfileStyle.current == ProfilePresentationStyle.MAGICAL
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(if (isMagical) 16.dp else 12.dp),
+        color = c.surface,
+        border = BorderStroke(1.dp, if (isMagical) c.primaryGold.copy(alpha = 0.28f) else c.hairlineBorder)
     ) {
         Column(
             modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
@@ -200,42 +773,204 @@ private fun ProfileMenuRow(title: String, icon: ImageVector, onClick: () -> Unit
 }
 
 @Composable
-private fun CreateProfileDialog(
+private fun ProfileFormDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    initialNickname: String,
+    initialStyle: ProfilePresentationStyle,
+    existingAvatarPath: String?,
     onDismiss: () -> Unit,
-    onCreate: (String, String, ProfilePresentationStyle) -> Unit
+    onSubmit: suspend (name: String, nickname: String, style: ProfilePresentationStyle, pickedAvatarUri: Uri?, removeExistingAvatar: Boolean) -> Result<Unit>
 ) {
     val c = LocalKetabkhanehColors.current
-    var name by remember { mutableStateOf("") }
-    var nickname by remember { mutableStateOf("") }
-    var style by remember { mutableStateOf(ProfilePresentationStyle.MAGICAL) }
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(initialName) }
+    var nickname by remember { mutableStateOf(initialNickname) }
+    var style by remember { mutableStateOf(initialStyle) }
+    var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var removePhoto by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pickedPhotoUri = uri
+            removePhoto = false
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = c.surface,
-        title = { Text("ایجاد پروفایل جدید") },
+        titleContentColor = c.primaryText,
+        textContentColor = c.secondaryText,
+        tonalElevation = 0.dp,
+        title = { Text(title, color = c.primaryText) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام نمایشی *") }, singleLine = true)
-                OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text("لقب ادبی (اختیاری)") }, singleLine = true)
-                ProfilePresentationStyle.entries.forEach { option ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { style = option }
-                    ) {
-                        RadioButton(selected = style == option, onClick = { style = option })
-                        Text(option.labelFa, color = c.primaryText)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ProfileAvatarView(
+                        avatarPath = if (removePhoto) null else existingAvatarPath,
+                        previewUri = pickedPhotoUri,
+                        size = 76.dp,
+                        styleOverride = style
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            enabled = !isSaving,
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        ) {
+                            Text(
+                                if (pickedPhotoUri != null || (!removePhoto && existingAvatarPath != null)) "تغییر عکس" else "انتخاب عکس پروفایل",
+                                color = c.primaryGold
+                            )
+                        }
+                        if (pickedPhotoUri != null || (!removePhoto && existingAvatarPath != null)) {
+                            TextButton(
+                                enabled = !isSaving,
+                                onClick = {
+                                    pickedPhotoUri = null
+                                    removePhoto = true
+                                }
+                            ) {
+                                Text("حذف", color = c.danger)
+                            }
+                        }
                     }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        errorMessage = null
+                    },
+                    label = { Text("نام نمایشی *") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = { nickname = it },
+                    label = { Text("لقب ادبی یا شعار (اختیاری)") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "ظاهر پروفایل (مستقل از پوسته روشن/تاریک)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.secondaryText
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProfilePresentationStyle.entries.forEach { option ->
+                        val selected = style == option
+                        val isMagicalOption = option == ProfilePresentationStyle.MAGICAL
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !isSaving) { style = option },
+                            shape = RoundedCornerShape(if (isMagicalOption) 14.dp else 10.dp),
+                            color = if (selected) c.primaryGold.copy(alpha = 0.16f) else c.elevatedSurface,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) c.primaryGold else c.hairlineBorder
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMagicalOption) Icons.Outlined.AutoStories else Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = if (selected) c.primaryGold else c.secondaryText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = "انتخاب‌شده",
+                                            tint = c.primaryGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = option.labelFa,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) c.primaryGold else c.primaryText,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    text = if (isMagicalOption) "قاب دوتایی و شیرازه کلاسیک" else "چیدمان مینیمال و خطوط ساده",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.secondaryText
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.danger
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (name.isNotBlank()) onCreate(name, nickname, style) },
-                enabled = name.isNotBlank(),
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.length < 2) {
+                        errorMessage = "نام نمایشی باید حداقل ۲ کاراکتر باشد."
+                        return@Button
+                    }
+                    isSaving = true
+                    errorMessage = null
+                    scope.launch {
+                        val res = onSubmit(trimmed, nickname.trim(), style, pickedPhotoUri, removePhoto)
+                        isSaving = false
+                        if (res.isSuccess) {
+                            onDismiss()
+                        } else {
+                            errorMessage = res.exceptionOrNull()?.message ?: "خطا در ذخیره پروفایل رخ داد."
+                        }
+                    }
+                },
+                enabled = !isSaving && name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
-            ) { Text("ایجاد") }
+            ) {
+                Text(if (isSaving) "در حال ذخیره..." else confirmLabel)
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف", color = c.secondaryText) } }
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text("انصراف", color = c.secondaryText)
+            }
+        }
     )
 }
 
@@ -250,7 +985,7 @@ fun StatisticsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +1027,7 @@ fun GoalsAndChallengesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -377,6 +1112,9 @@ fun GoalsAndChallengesScreen(
         AlertDialog(
             onDismissRequest = { showCreate = false },
             containerColor = c.surface,
+            titleContentColor = c.primaryText,
+            textContentColor = c.secondaryText,
+            tonalElevation = 0.dp,
             title = { Text("ساخت هدف جدید") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,6 +1139,7 @@ fun GoalsAndChallengesScreen(
 @Composable
 fun SettingsScreen(
     prefs: AppPreferences,
+    pdfStorageBytes: Long = 0L,
     onToggleTheme: () -> Unit,
     onTogglePersianDigits: (Boolean) -> Unit,
     onFontScaleChange: (Float) -> Unit,
@@ -410,11 +1149,19 @@ fun SettingsScreen(
 ) {
     val c = LocalKetabkhanehColors.current
     var backupResult by remember { mutableStateOf<String?>(null) }
+    val storageText = remember(pdfStorageBytes, prefs.usePersianDigits) {
+        if (pdfStorageBytes <= 0L) "${PersianDigits.formatNumber(0, prefs.usePersianDigits)} کیلوبایت"
+        else {
+            val mb = pdfStorageBytes / (1024f * 1024f)
+            if (mb >= 1f) "${PersianDigits.formatNumber(String.format("%.1f", mb), prefs.usePersianDigits)} مگابایت"
+            else "${PersianDigits.formatNumber((pdfStorageBytes / 1024L).coerceAtLeast(1L).toInt(), prefs.usePersianDigits)} کیلوبایت"
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -440,6 +1187,12 @@ fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
                     ) { Text("تغییر پوسته") }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "ظاهر عمومی برنامه مستقل از هویت بصری دنیای مطالعه عمل می‌کند.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.secondaryText
+                )
                 Spacer(Modifier.height(12.dp))
                 Text("اندازه فونت: ${(prefs.fontScale * 100).toInt()}٪", color = c.secondaryText)
                 Slider(
@@ -475,6 +1228,18 @@ fun SettingsScreen(
 
         item {
             EditorialCard {
+                Text("مدیریت حافظه فایل‌های PDF", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "فضای اشغال‌شده توسط کتاب‌های PDF این پروفایل: $storageText",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.secondaryText
+                )
+            }
+        }
+
+        item {
+            EditorialCard {
                 Text("پشتیبان‌گیری محلی (JSON)", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -503,7 +1268,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -568,7 +1333,7 @@ fun AureliusScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background)
+            .background(Color.Transparent)
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,8 +1,14 @@
 package com.ketabkhaneh.app.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -17,14 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.ketabkhaneh.app.R
 import com.ketabkhaneh.app.core.*
 import com.ketabkhaneh.app.database.*
 import com.ketabkhaneh.app.designsystem.*
 import com.ketabkhaneh.app.settings.AppPreferences
+import java.io.File
 
 @Composable
 fun HomeScreen(
@@ -33,6 +45,7 @@ fun HomeScreen(
     stats: ReadingStatsSummary,
     diaryEntries: List<ReadingDiaryEntity>,
     prefs: AppPreferences,
+    effectiveReducedMotion: Boolean = prefs.reducedMotion,
     onToggleTheme: () -> Unit,
     onOpenSearch: () -> Unit,
     onNavigateLibrary: () -> Unit,
@@ -41,128 +54,205 @@ fun HomeScreen(
     onNavigateProfile: () -> Unit,
     onOpenAddBook: () -> Unit,
     onOpenBookDetail: (Long) -> Unit,
-    onOpenAurelius: () -> Unit
+    onOpenAurelius: () -> Unit,
+    onHeroInteract: () -> Unit = {}
 ) {
     val c = LocalKetabkhanehColors.current
+    val worldConfig = LocalReadingWorldConfig.current
     val todayJalali = remember { JalaliCalendar.fromEpochMillis(System.currentTimeMillis()) }
     val currentBook = books.firstOrNull { it.status == ReadingStatus.CURRENTLY_READING }
+    val hasAvatarFile = !profile?.avatarPath.isNullOrBlank() && File(profile!!.avatarPath!!).exists()
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.background),
+            .background(Color.Transparent),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // Editorial Atmospheric Header
+        // Wide Atmospheric Library Hero Banner + Top Controls
         item {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(c.elevatedSurface, c.background)
-                        )
-                    )
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Column {
+                val env = worldConfig.envColors
+                // Wide compact hero image expressing the active Reading World's fixed visual identity
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(1.dp, env.hairlineBorder, RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onHeroInteract
+                        )
+                ) {
+                    Crossfade(
+                        targetState = worldConfig.heroDrawableRes,
+                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                        label = "home_hero_crossfade"
+                    ) { heroRes ->
+                        Image(
+                            painter = painterResource(id = heroRes),
+                            contentDescription = worldConfig.world.titleFa,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    HeroAtmosphereOverlay(
+                        animationIntensity = prefs.animationIntensity,
+                        particlesEnabled = prefs.particlesEnabled,
+                        lightingEffectsEnabled = prefs.lightingEffectsEnabled,
+                        rainIntensity = prefs.rainIntensity,
+                        reducedMotion = effectiveReducedMotion
+                    )
+                    // World-identity scrim keeping text crisp regardless of global Light/Dark theme
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.14f),
+                                        env.background.copy(alpha = 0.44f),
+                                        env.background.copy(alpha = 0.90f)
+                                    )
+                                )
+                            )
+                    )
+                    val heroPrimaryText = env.primaryText
+                    val heroSecondaryText = env.secondaryText
+                    val heroButtonContainer = env.surface.copy(alpha = 0.78f)
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable(onClick = onNavigateProfile)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(onClick = onNavigateProfile)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(c.surface),
+                                    .background(env.surface.copy(alpha = 0.92f))
+                                    .border(1.dp, env.primaryGold.copy(alpha = 0.72f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Person,
-                                    contentDescription = "پروفایل",
-                                    tint = c.primaryGold
-                                )
+                                if (hasAvatarFile) {
+                                    AsyncImage(
+                                        model = File(profile!!.avatarPath!!),
+                                        contentDescription = "تصویر پروفایل",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Person,
+                                        contentDescription = "پروفایل",
+                                        tint = env.primaryGold
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = if (profile != null) "سلام، ${profile.displayName}" else "سلام!",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = c.primaryText
+                                    color = heroPrimaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (profile != null) todayJalali.formatFull(prefs.usePersianDigits)
                                     else "به دنیای کتاب‌ها خوش آمدید",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = c.secondaryText
+                                    color = heroSecondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            IconButton(onClick = onOpenAurelius) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = onOpenAurelius,
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = heroButtonContainer
+                                )
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.AutoAwesome,
                                     contentDescription = "اورلیوس",
-                                    tint = c.primaryGold
+                                    tint = env.primaryGold
                                 )
                             }
-                            IconButton(onClick = onToggleTheme) {
+                            IconButton(
+                                onClick = onToggleTheme,
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = heroButtonContainer
+                                )
+                            ) {
                                 Icon(
                                     imageVector = if (c.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                     contentDescription = "تغییر پوسته",
-                                    tint = c.primaryGold
+                                    tint = env.primaryGold
                                 )
                             }
                         }
                     }
+                }
 
-                    Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
 
-                    // Global Search Trigger
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenSearch),
-                        shape = RoundedCornerShape(16.dp),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.hairlineBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = "جستجو",
-                                tint = c.secondaryText
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "جستجو در کتاب‌ها، یادداشت‌ها و ...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = c.secondaryText
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Quick Actions Row
+                // Global Search Trigger
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSearch),
+                    shape = RoundedCornerShape(16.dp),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.hairlineBorder)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        QuickActionTile("کتابخانه", Icons.Outlined.MenuBook, onNavigateLibrary, Modifier.weight(1f))
-                        QuickActionTile("تایمر مطالعه", Icons.Outlined.Timer, onNavigateTimer, Modifier.weight(1f))
-                        QuickActionTile("دفترچه", Icons.Outlined.EditNote, onNavigateNotebook, Modifier.weight(1f))
-                        QuickActionTile("پروفایل", Icons.Outlined.PersonOutline, onNavigateProfile, Modifier.weight(1f))
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "جستجو",
+                            tint = c.secondaryText
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "جستجو در کتاب‌ها، یادداشت‌ها و ...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.secondaryText
+                        )
                     }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Quick Actions Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile("کتابخانه", Icons.Outlined.MenuBook, onNavigateLibrary, Modifier.weight(1f))
+                    QuickActionTile("تایمر مطالعه", Icons.Outlined.Timer, onNavigateTimer, Modifier.weight(1f))
+                    QuickActionTile("دفترچه", Icons.Outlined.EditNote, onNavigateNotebook, Modifier.weight(1f))
+                    QuickActionTile("پروفایل", Icons.Outlined.PersonOutline, onNavigateProfile, Modifier.weight(1f))
                 }
             }
         }
@@ -358,11 +448,12 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier
 ) {
     val c = LocalKetabkhanehColors.current
+    val isMagical = LocalProfileStyle.current == ProfilePresentationStyle.MAGICAL
     Surface(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(if (isMagical) 16.dp else 12.dp),
         color = c.surface,
-        border = BorderStroke(1.dp, c.hairlineBorder)
+        border = BorderStroke(1.dp, if (isMagical) c.primaryGold.copy(alpha = 0.26f) else c.hairlineBorder)
     ) {
         Column(
             modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),

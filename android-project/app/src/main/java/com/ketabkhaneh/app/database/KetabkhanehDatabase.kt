@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Production Room database.
@@ -28,7 +30,7 @@ import androidx.room.TypeConverters
         AureliusMemoryEntity::class,
         StudyRoomEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(KetabkhanehConverters::class)
@@ -45,13 +47,26 @@ abstract class KetabkhanehDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: KetabkhanehDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN pdfFilePath TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE books ADD COLUMN pdfFileSizeBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE books ADD COLUMN pdfOriginalFileName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE books ADD COLUMN pdfScrollOffset REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE books ADD COLUMN pdfContentHash TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): KetabkhanehDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     KetabkhanehDatabase::class.java,
                     "ketabkhaneh_production.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

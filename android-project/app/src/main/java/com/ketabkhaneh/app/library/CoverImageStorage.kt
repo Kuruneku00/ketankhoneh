@@ -11,7 +11,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 /**
- * Manages book cover images inside private internal storage (`filesDir/covers`).
+ * Manages book cover images and profile avatars inside private internal storage.
  * Uses Android Photo Picker URIs without requesting broad external storage permissions.
  */
 class CoverImageStorage(private val context: Context) {
@@ -19,12 +19,27 @@ class CoverImageStorage(private val context: Context) {
     private val coversDir: File
         get() = File(context.filesDir, "covers").apply { if (!exists()) mkdirs() }
 
-    suspend fun saveCompressedCover(sourceUri: Uri, quality: Int = 85): String? = withContext(Dispatchers.IO) {
+    private val avatarsDir: File
+        get() = File(context.filesDir, "avatars").apply { if (!exists()) mkdirs() }
+
+    suspend fun saveCompressedCover(sourceUri: Uri, quality: Int = 85): String? =
+        saveCompressedImageToDir(sourceUri, coversDir, "cover_", maxDimension = 1024, quality = quality)
+
+    suspend fun saveProfileAvatar(sourceUri: Uri, quality: Int = 85): String? =
+        saveCompressedImageToDir(sourceUri, avatarsDir, "avatar_", maxDimension = 640, quality = quality)
+
+    private suspend fun saveCompressedImageToDir(
+        sourceUri: Uri,
+        dir: File,
+        prefix: String,
+        maxDimension: Int,
+        quality: Int
+    ): String? = withContext(Dispatchers.IO) {
         runCatching {
             val input = context.contentResolver.openInputStream(sourceUri) ?: return@withContext null
             val original = input.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
-            val scaled = scaleDownIfNeeded(original, maxDimension = 1024)
-            val file = File(coversDir, "cover_${UUID.randomUUID()}.jpg")
+            val scaled = scaleDownIfNeeded(original, maxDimension = maxDimension)
+            val file = File(dir, "$prefix${UUID.randomUUID()}.jpg")
             FileOutputStream(file).use { out ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), out)
             }
@@ -34,14 +49,20 @@ class CoverImageStorage(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun deleteCover(path: String?) = withContext(Dispatchers.IO) {
+    suspend fun deleteCover(path: String?) = deleteFile(path)
+
+    suspend fun deleteAvatar(path: String?) = deleteFile(path)
+
+    private suspend fun deleteFile(path: String?) = withContext(Dispatchers.IO) {
         if (!path.isNullOrBlank()) {
             runCatching { File(path).takeIf { it.exists() }?.delete() }
         }
     }
 
     fun calculateCoversStorageBytes(): Long {
-        return coversDir.listFiles()?.sumOf { it.length() } ?: 0L
+        val covers = coversDir.listFiles()?.sumOf { it.length() } ?: 0L
+        val avatars = avatarsDir.listFiles()?.sumOf { it.length() } ?: 0L
+        return covers + avatars
     }
 
     fun clearUnusedCache(): Long {
