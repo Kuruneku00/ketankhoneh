@@ -84,7 +84,7 @@ fun buildKetabkhanehTypography(scale: Float = 1.0f): Typography {
 @Composable
 fun KetabkhanehTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
-    readingWorld: ReadingWorld = ReadingWorld.MAGICAL_LIBRARY,
+    readingWorld: ReadingWorld? = null,
     timePhase: EnvironmentTimePhase = EnvironmentTimePhase.NIGHT,
     profileStyle: ProfilePresentationStyle = ProfilePresentationStyle.MAGICAL,
     fontScale: Float = 1.0f,

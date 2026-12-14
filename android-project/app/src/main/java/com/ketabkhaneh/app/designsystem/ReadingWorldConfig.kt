@@ -19,14 +19,18 @@ data class SoundPresetChannel(
 )
 
 /**
- * Separates two independent visual layers:
- * 1) [colors]: Global application appearance (Dark default / Light) harmonized gently with the world's accents.
- * 2) [envColors]: The Reading World's own fixed visual identity + automatic environmental time state,
- *    never overwritten by the global Light/Dark toggle.
+ * Unified environment-aware theme configuration:
+ * - When [world] is null (ordinary application interface), [colors] and [envColors] follow the
+ *   saved global [AppThemeMode] (`DarkAcademiaColors` by default or `LightParchmentColors`).
+ * - When [world] is non-null (any of the 4 immersive reading worlds), [colors] and [envColors] are
+ *   both locked strictly to that world's dedicated fixed dark identity. The global Light/Dark
+ *   preference cannot override or alter the active immersive world.
  */
 @Immutable
 data class ReadingWorldVisualConfig(
-    val world: ReadingWorld,
+    val world: ReadingWorld?,
+    val isImmersiveWorldActive: Boolean,
+    val isThemeLocked: Boolean,
     val timePhase: EnvironmentTimePhase,
     val effectiveTimeLabelFa: String,
     val colors: KetabkhanehColors,
@@ -37,116 +41,97 @@ data class ReadingWorldVisualConfig(
     val defaultSoundscape: List<SoundPresetChannel>
 )
 
-// --- Fixed World Environmental Identities (independent of global Light/Dark preference) ---
+// --- Dedicated Fixed Dark Themes for Each Immersive Reading World ---
 
-private val MagicalEnvironmentColors = DarkAcademiaColors
+val MagicalEnvironmentColors = KetabkhanehColors(
+    background = Color(0xFF191315),
+    surface = Color(0xFF231B1E),
+    elevatedSurface = Color(0xFF2E2327),
+    primaryGold = Color(0xFFD4AB60),
+    softGold = Color(0xFFB58A49),
+    mutedLavender = Color(0xFF9C7B63),
+    primaryText = Color(0xFFF6EFE4),
+    secondaryText = Color(0xFFCBBBA8),
+    hairlineBorder = Color(0x33D4AB60),
+    success = Color(0xFF6B9E78),
+    danger = Color(0xFFC76D6D),
+    isDark = true
+)
 
-private val RainyDayEnvironmentColors = KetabkhanehColors(
-    background = Color(0xFF283543),
-    surface = Color(0xFF314152),
-    elevatedSurface = Color(0xFF3D5064),
+val RainyDayEnvironmentColors = KetabkhanehColors(
+    background = Color(0xFF192431),
+    surface = Color(0xFF223041),
+    elevatedSurface = Color(0xFF2C3D52),
     primaryGold = Color(0xFFE0A960),
-    softGold = Color(0xFFAEC5DA),
+    softGold = Color(0xFF9FB8D1),
     mutedLavender = Color(0xFF7D9BB8),
-    primaryText = Color(0xFFF2F6FA),
-    secondaryText = Color(0xFFC5D4E2),
-    hairlineBorder = Color(0x36AEC5DA),
+    primaryText = Color(0xFFF1F5FA),
+    secondaryText = Color(0xFFBBD0E3),
+    hairlineBorder = Color(0x339FB8D1),
     success = Color(0xFF73B091),
     danger = Color(0xFFD67A7A),
     isDark = true
 )
 
-private val RainyNightEnvironmentColors = KetabkhanehColors(
-    background = Color(0xFF10161F),
-    surface = Color(0xFF18212E),
-    elevatedSurface = Color(0xFF212D3E),
+val RainyNightEnvironmentColors = KetabkhanehColors(
+    background = Color(0xFF101722),
+    surface = Color(0xFF182231),
+    elevatedSurface = Color(0xFF212F42),
     primaryGold = Color(0xFFD69F58),
-    softGold = Color(0xFF9FB4C9),
-    mutedLavender = Color(0xFF6B849E),
+    softGold = Color(0xFF8EA7C2),
+    mutedLavender = Color(0xFF69839E),
     primaryText = Color(0xFFEDF2F7),
-    secondaryText = Color(0xFFA7B6C8),
-    hairlineBorder = Color(0x289FB4C9),
+    secondaryText = Color(0xFFA7B8CA),
+    hairlineBorder = Color(0x2B8EA7C2),
     success = Color(0xFF6BA387),
     danger = Color(0xFFC96F6F),
     isDark = true
 )
 
-private val ClassicStudyDayEnvColors = KetabkhanehColors(
+val ClassicStudyDayEnvColors = KetabkhanehColors(
     background = Color(0xFF211A14),
     surface = Color(0xFF2D241C),
     elevatedSurface = Color(0xFF3A2E24),
     primaryGold = Color(0xFFD6AF6B),
-    softGold = Color(0xFFB48F55),
-    mutedLavender = Color(0xFF997E63),
+    softGold = Color(0xFFE3D5BE),
+    mutedLavender = Color(0xFF9E8368),
     primaryText = Color(0xFFF7EFE4),
-    secondaryText = Color(0xFFCEBFA9),
-    hairlineBorder = Color(0x2ED6AF6B),
+    secondaryText = Color(0xFFD2C3AC),
+    hairlineBorder = Color(0x30D6AF6B),
     success = Color(0xFF75A37B),
     danger = Color(0xFFC9736B),
     isDark = true
 )
 
-private val ClassicStudyNightEnvColors = KetabkhanehColors(
+val ClassicStudyNightEnvColors = KetabkhanehColors(
     background = Color(0xFF191410),
     surface = Color(0xFF241D17),
     elevatedSurface = Color(0xFF30261E),
     primaryGold = Color(0xFFCCA35E),
-    softGold = Color(0xFFA8834B),
+    softGold = Color(0xFFD7C8B0),
     mutedLavender = Color(0xFF8C735B),
     primaryText = Color(0xFFF5ECE0),
-    secondaryText = Color(0xFFC2B29F),
-    hairlineBorder = Color(0x28CCA35E),
+    secondaryText = Color(0xFFC4B4A0),
+    hairlineBorder = Color(0x2ACCA35E),
     success = Color(0xFF709C75),
     danger = Color(0xFFC46C65),
     isDark = true
 )
 
-private val ObservatoryPermanentNightColors = KetabkhanehColors(
-    background = Color(0xFF0E1222),
-    surface = Color(0xFF161C33),
-    elevatedSurface = Color(0xFF1F2744),
+val ObservatoryPermanentNightColors = KetabkhanehColors(
+    background = Color(0xFF0B1020),
+    surface = Color(0xFF131A31),
+    elevatedSurface = Color(0xFF1C2645),
     primaryGold = Color(0xFFD9BA73),
-    softGold = Color(0xFF9D8ED6),
-    mutedLavender = Color(0xFF8174BA),
+    softGold = Color(0xFF9E8CE0),
+    mutedLavender = Color(0xFF8172BE),
     primaryText = Color(0xFFEEF2FF),
-    secondaryText = Color(0xFFA8B2D1),
-    hairlineBorder = Color(0x2A9D8ED6),
+    secondaryText = Color(0xFFA9B4D4),
+    hairlineBorder = Color(0x2E9E8CE0),
     success = Color(0xFF6AA493),
     danger = Color(0xFFCB6E7A),
     isDark = true
 )
-
-// --- Global App Theme Surfaces (Dark default / Light) harmonized with world accents ---
-
-private fun resolveGlobalAppColors(world: ReadingWorld, themeMode: AppThemeMode): KetabkhanehColors {
-    if (themeMode == AppThemeMode.DARK) {
-        return when (world) {
-            ReadingWorld.MAGICAL_LIBRARY -> DarkAcademiaColors
-            ReadingWorld.RAINY_READING_ROOM -> RainyNightEnvironmentColors
-            ReadingWorld.CLASSIC_STUDY -> ClassicStudyNightEnvColors
-            ReadingWorld.NIGHT_OBSERVATORY -> ObservatoryPermanentNightColors
-        }
-    }
-    // Ordinary Light Theme surfaces (Light Parchment readability) accented delicately per world
-    return when (world) {
-        ReadingWorld.MAGICAL_LIBRARY -> LightParchmentColors
-        ReadingWorld.RAINY_READING_ROOM -> LightParchmentColors.copy(
-            primaryGold = Color(0xFF8E6330),
-            softGold = Color(0xFF5D768E),
-            mutedLavender = Color(0xFF6A7D91)
-        )
-        ReadingWorld.CLASSIC_STUDY -> LightParchmentColors.copy(
-            primaryGold = Color(0xFF946B34),
-            softGold = Color(0xFFB38B52),
-            mutedLavender = Color(0xFF7D6B57)
-        )
-        ReadingWorld.NIGHT_OBSERVATORY -> LightParchmentColors.copy(
-            primaryGold = Color(0xFF8B6C39),
-            softGold = Color(0xFF6E5FA8),
-            mutedLavender = Color(0xFF7568A6)
-        )
-    }
-}
 
 object ReadingWorldCatalog {
 
@@ -180,44 +165,69 @@ object ReadingWorldCatalog {
     }
 
     fun resolve(
-        world: ReadingWorld,
+        world: ReadingWorld?,
         themeMode: AppThemeMode,
         timePhase: EnvironmentTimePhase = EnvironmentTimePhase.NIGHT
     ): ReadingWorldVisualConfig {
-        val globalColors = resolveGlobalAppColors(world, themeMode)
+        if (world == null) {
+            val ordinaryColors = if (themeMode == AppThemeMode.DARK) DarkAcademiaColors else LightParchmentColors
+            return ReadingWorldVisualConfig(
+                world = null,
+                isImmersiveWorldActive = false,
+                isThemeLocked = false,
+                timePhase = timePhase,
+                effectiveTimeLabelFa = "حالت عادی برنامه (${themeMode.labelFa})",
+                colors = ordinaryColors,
+                envColors = ordinaryColors,
+                heroDrawableRes = if (themeMode == AppThemeMode.DARK) R.drawable.hero_grand_library else R.drawable.hero_grand_library_light,
+                ambientGlowColor = ordinaryColors.primaryGold,
+                secondaryGlowColor = ordinaryColors.mutedLavender,
+                defaultSoundscape = defaultSoundscapeFor(ReadingWorld.MAGICAL_LIBRARY)
+            )
+        }
+
         val timeLabel = EnvironmentTimeResolver.describeWorldTimeStateFa(world, timePhase)
 
         return when (world) {
-            // World A — Fixed twilight warm magical identity regardless of time or global Light/Dark
+            // World A — Locked deep magical brown + antique gold + warm amber candlelight
             ReadingWorld.MAGICAL_LIBRARY -> ReadingWorldVisualConfig(
                 world = world,
+                isImmersiveWorldActive = true,
+                isThemeLocked = true,
                 timePhase = timePhase,
                 effectiveTimeLabelFa = timeLabel,
-                colors = globalColors,
+                colors = MagicalEnvironmentColors,
                 envColors = MagicalEnvironmentColors,
                 heroDrawableRes = R.drawable.hero_grand_library,
-                ambientGlowColor = Color(0xFFC6A15B),
-                secondaryGlowColor = Color(0xFF8E819F),
+                ambientGlowColor = Color(0xFFE0A954),
+                secondaryGlowColor = Color(0xFF9C7B63),
                 defaultSoundscape = defaultSoundscapeFor(world)
             )
-            // World B — Automatic Day/Night states from local device time, never altering global themeMode
+            // World B — Locked deep blue-gray rainy dark UI with Day/Night exterior lighting & sky
             ReadingWorld.RAINY_READING_ROOM -> {
                 val isNight = EnvironmentTimeResolver.isRainyNight(timePhase)
+                val fixedColors = if (isNight) RainyNightEnvironmentColors else RainyDayEnvironmentColors
                 ReadingWorldVisualConfig(
                     world = world,
+                    isImmersiveWorldActive = true,
+                    isThemeLocked = true,
                     timePhase = timePhase,
                     effectiveTimeLabelFa = timeLabel,
-                    colors = globalColors,
-                    envColors = if (isNight) RainyNightEnvironmentColors else RainyDayEnvironmentColors,
+                    colors = fixedColors,
+                    envColors = fixedColors,
                     heroDrawableRes = if (isNight) R.drawable.hero_rainy_library_dark else R.drawable.hero_rainy_library_light,
                     ambientGlowColor = if (isNight) Color(0xFF6B92B8) else Color(0xFF93B3D0),
                     secondaryGlowColor = if (isNight) Color(0xFFD69F58) else Color(0xFFE0A960),
                     defaultSoundscape = defaultSoundscapeFor(world)
                 )
             }
-            // World C — Fixed warm antique academic identity with subtle Day/Evening/Night lighting
+            // World C — Locked rich dark wood + antique brown + muted parchment + desk lamp lighting
             ReadingWorld.CLASSIC_STUDY -> {
-                val env = if (timePhase == EnvironmentTimePhase.DAY) ClassicStudyDayEnvColors else ClassicStudyNightEnvColors
+                val fixedColors = if (timePhase == EnvironmentTimePhase.DAY) {
+                    ClassicStudyDayEnvColors
+                } else {
+                    ClassicStudyNightEnvColors
+                }
                 val glow = when (timePhase) {
                     EnvironmentTimePhase.DAY -> Color(0xFFDDC8A2)
                     EnvironmentTimePhase.EVENING -> Color(0xFFD8A054)
@@ -225,32 +235,41 @@ object ReadingWorldCatalog {
                 }
                 ReadingWorldVisualConfig(
                     world = world,
+                    isImmersiveWorldActive = true,
+                    isThemeLocked = true,
                     timePhase = timePhase,
                     effectiveTimeLabelFa = timeLabel,
-                    colors = globalColors,
-                    envColors = env,
+                    colors = fixedColors,
+                    envColors = fixedColors,
                     heroDrawableRes = R.drawable.hero_classic_study_dark,
                     ambientGlowColor = glow,
                     secondaryGlowColor = Color(0xFF8C735B),
                     defaultSoundscape = defaultSoundscapeFor(world)
                 )
             }
-            // World D — Permanent midnight astronomical observatory regardless of clock or Light/Dark
+            // World D — Permanently midnight blue + violet accents + cosmic stars (never Light / never Day)
             ReadingWorld.NIGHT_OBSERVATORY -> ReadingWorldVisualConfig(
                 world = world,
+                isImmersiveWorldActive = true,
+                isThemeLocked = true,
                 timePhase = EnvironmentTimePhase.NIGHT,
                 effectiveTimeLabelFa = timeLabel,
-                colors = globalColors,
+                colors = ObservatoryPermanentNightColors,
                 envColors = ObservatoryPermanentNightColors,
                 heroDrawableRes = R.drawable.hero_observatory_dark,
-                ambientGlowColor = Color(0xFF9D8ED6),
+                ambientGlowColor = Color(0xFF9E8CE0),
                 secondaryGlowColor = Color(0xFFD9BA73),
                 defaultSoundscape = defaultSoundscapeFor(world)
             )
         }
     }
+
+    fun resolveWorldPreview(
+        world: ReadingWorld,
+        timePhase: EnvironmentTimePhase = EnvironmentTimePhase.NIGHT
+    ): ReadingWorldVisualConfig = resolve(world = world, themeMode = AppThemeMode.DARK, timePhase = timePhase)
 }
 
 val LocalReadingWorldConfig = staticCompositionLocalOf {
-    ReadingWorldCatalog.resolve(ReadingWorld.MAGICAL_LIBRARY, AppThemeMode.DARK, EnvironmentTimePhase.NIGHT)
+    ReadingWorldCatalog.resolve(world = null, themeMode = AppThemeMode.DARK, timePhase = EnvironmentTimePhase.NIGHT)
 }

@@ -21,9 +21,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.ketabkhaneh.app.database.AppThemeMode
 import com.ketabkhaneh.app.database.ProfilePresentationStyle
 import com.ketabkhaneh.app.designsystem.KetabkhanehTheme
+import com.ketabkhaneh.app.designsystem.ReadingWorldCatalog
 import com.ketabkhaneh.app.ui.KetabkhanehNavHost
 import com.ketabkhaneh.app.ui.MainViewModel
 
@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
             val prefs by viewModel.preferences.collectAsState()
             val activeProfile by viewModel.activeProfile.collectAsState()
             val timePhase by viewModel.environmentTimePhase.collectAsState()
-            val isDark = prefs.themeMode == AppThemeMode.DARK
+            val isDark = ReadingWorldCatalog.resolve(prefs.activeReadingWorld, prefs.themeMode, timePhase).colors.isDark
             val lifecycleOwner = LocalLifecycleOwner.current
 
             fun refreshSystemMotionConstraints() {
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
 
             KetabkhanehTheme(
                 themeMode = prefs.themeMode,
-                readingWorld = prefs.readingWorld,
+                readingWorld = prefs.activeReadingWorld,
                 timePhase = timePhase,
                 profileStyle = activeProfile?.presentationStyle ?: ProfilePresentationStyle.MAGICAL,
                 fontScale = prefs.fontScale

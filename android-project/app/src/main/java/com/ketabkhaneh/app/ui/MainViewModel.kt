@@ -150,9 +150,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var timerJob: Job? = null
 
     fun toggleTheme() {
+        if (preferences.value.isImmersiveWorldActive) return
         viewModelScope.launch {
             val next = if (preferences.value.themeMode == AppThemeMode.DARK) AppThemeMode.LIGHT else AppThemeMode.DARK
             prefsStore.setThemeMode(next)
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        if (preferences.value.isImmersiveWorldActive) return
+        viewModelScope.launch {
+            prefsStore.setThemeMode(mode)
         }
     }
 
@@ -175,8 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsStore.setOnboardingCompleted(true) }
     }
 
-    fun selectReadingWorld(world: ReadingWorld) {
+    fun selectReadingWorld(world: ReadingWorld?) {
         viewModelScope.launch { prefsStore.setReadingWorldWithPreset(world) }
+    }
+
+    fun leaveReadingWorld() {
+        selectReadingWorld(null)
     }
 
     fun setAnimationIntensity(intensity: AnimationIntensity) {
@@ -242,12 +254,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSoundChannelEnabled(soundId: AmbientSoundId, enabled: Boolean) {
-        val world = preferences.value.readingWorld
+        val world = preferences.value.soundscapeWorld
         viewModelScope.launch { prefsStore.setSoundChannelEnabled(world, soundId, enabled) }
     }
 
     fun setSoundChannelVolume(soundId: AmbientSoundId, volume: Float) {
-        val world = preferences.value.readingWorld
+        val world = preferences.value.soundscapeWorld
         viewModelScope.launch { prefsStore.setSoundChannelVolume(world, soundId, volume) }
     }
 

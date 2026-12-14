@@ -3,7 +3,7 @@ import { AnimationIntensity, EnvironmentTimePhase, ReadingWorldId } from '../typ
 import { isRainyNightState } from '../utils/environmentTime';
 
 interface ReadingWorldBackdropProps {
-  worldId: ReadingWorldId;
+  worldId: ReadingWorldId | null;
   timePhase: EnvironmentTimePhase;
   animationIntensity: AnimationIntensity;
   particlesEnabled: boolean;
@@ -86,6 +86,11 @@ export const ReadingWorldBackdrop: React.FC<ReadingWorldBackdropProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    if (!worldId) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
 
     const active = animationIntensity !== 'off' && !reducedMotion;
     const intensityScale = animationIntensity === 'off' ? 0 : animationIntensity === 'subtle' ? 0.55 : 1.0;
@@ -409,6 +414,10 @@ export const ReadingWorldBackdrop: React.FC<ReadingWorldBackdropProps> = ({
     };
   }, [worldId, timePhase, animationIntensity, particlesEnabled, lightingEffectsEnabled, rainIntensity, rainLightningEnabled, reducedMotion]);
 
+  if (!worldId) {
+    return null;
+  }
+
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
       <div
@@ -425,7 +434,7 @@ export const ReadingWorldBackdrop: React.FC<ReadingWorldBackdropProps> = ({
 };
 
 interface HeroAtmosphereOverlayProps {
-  worldId: ReadingWorldId;
+  worldId: ReadingWorldId | null;
   timePhase: EnvironmentTimePhase;
   animationIntensity: AnimationIntensity;
   particlesEnabled: boolean;
@@ -450,7 +459,7 @@ export const HeroAtmosphereOverlay: React.FC<HeroAtmosphereOverlayProps> = ({
     if (!ctx) return;
 
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    if (animationIntensity === 'off' || mq.matches) {
+    if (!worldId || animationIntensity === 'off' || mq.matches) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
@@ -547,6 +556,8 @@ export const HeroAtmosphereOverlay: React.FC<HeroAtmosphereOverlayProps> = ({
       window.removeEventListener('resize', resize);
     };
   }, [worldId, timePhase, animationIntensity, particlesEnabled, lightingEffectsEnabled, rainIntensity]);
+
+  if (!worldId) return null;
 
   return (
     <canvas

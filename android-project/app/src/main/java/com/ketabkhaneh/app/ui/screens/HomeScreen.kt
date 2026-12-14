@@ -77,7 +77,8 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 val env = worldConfig.envColors
-                // Wide compact hero image expressing the active Reading World's fixed visual identity
+                val isHeroDark = env.isDark
+                // Wide compact hero image expressing either the active Reading World or ordinary app theme
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -97,7 +98,7 @@ fun HomeScreen(
                     ) { heroRes ->
                         Image(
                             painter = painterResource(id = heroRes),
-                            contentDescription = worldConfig.world.titleFa,
+                            contentDescription = worldConfig.world?.titleFa ?: "کتابخانه شخصی",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -109,23 +110,31 @@ fun HomeScreen(
                         rainIntensity = prefs.rainIntensity,
                         reducedMotion = effectiveReducedMotion
                     )
-                    // World-identity scrim keeping text crisp regardless of global Light/Dark theme
+                    // Scrim adapts cleanly to world's fixed dark palette or ordinary Light/Dark palette
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.14f),
-                                        env.background.copy(alpha = 0.44f),
-                                        env.background.copy(alpha = 0.90f)
-                                    )
+                                    colors = if (isHeroDark) {
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.14f),
+                                            env.background.copy(alpha = 0.44f),
+                                            env.background.copy(alpha = 0.90f)
+                                        )
+                                    } else {
+                                        listOf(
+                                            Color.Transparent,
+                                            env.surface.copy(alpha = 0.42f),
+                                            env.surface.copy(alpha = 0.92f)
+                                        )
+                                    }
                                 )
                             )
                     )
                     val heroPrimaryText = env.primaryText
                     val heroSecondaryText = env.secondaryText
-                    val heroButtonContainer = env.surface.copy(alpha = 0.78f)
+                    val heroButtonContainer = env.surface.copy(alpha = if (isHeroDark) 0.78f else 0.88f)
 
                     Row(
                         modifier = Modifier
@@ -197,17 +206,19 @@ fun HomeScreen(
                                     tint = env.primaryGold
                                 )
                             }
-                            IconButton(
-                                onClick = onToggleTheme,
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = heroButtonContainer
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (c.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                    contentDescription = "تغییر پوسته",
-                                    tint = env.primaryGold
-                                )
+                            if (!prefs.isImmersiveWorldActive) {
+                                IconButton(
+                                    onClick = onToggleTheme,
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = heroButtonContainer
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (c.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                        contentDescription = "تغییر پوسته",
+                                        tint = env.primaryGold
+                                    )
+                                }
                             }
                         }
                     }

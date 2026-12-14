@@ -41,6 +41,7 @@ import {
   ReadingSession,
   ReadingStatus,
   ReadingWorldId,
+  ThemeMode,
   UserProfile,
 } from './types';
 import { formatClock, formatDurationFa, formatJalaliDate, toPersianDigits } from './utils/persian';
@@ -54,6 +55,7 @@ import {
   applyWorldCssVars,
   buildDefaultSoundChannelStates,
   resolveWorldConfig,
+  resolveWorldPreview,
 } from './utils/readingWorlds';
 import { ambientAudioEngine } from './utils/ambientAudioEngine';
 import {
@@ -70,7 +72,7 @@ const DEFAULT_CHANNEL_STATES = buildDefaultSoundChannelStates('magical');
 
 const INITIAL_EMPTY_STATE: AppState = {
   theme: 'dark',
-  readingWorld: 'magical',
+  readingWorld: null,
   animationIntensity: 'full',
   worldAnimationsEnabled: true,
   particlesEnabled: true,
@@ -97,12 +99,12 @@ function loadInitialState(): AppState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_EMPTY_STATE;
     const parsed = JSON.parse(raw) as Partial<AppState>;
-    const theme = parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : 'dark';
-    const worldId: ReadingWorldId =
+    const theme: ThemeMode = parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : 'dark';
+    const worldId: ReadingWorldId | null =
       parsed.readingWorld && ['magical', 'rainy', 'classic', 'observatory'].includes(parsed.readingWorld)
         ? parsed.readingWorld
-        : 'magical';
-    const worldDefaults = buildDefaultSoundChannelStates(worldId);
+        : null;
+    const worldDefaults = buildDefaultSoundChannelStates(worldId ?? 'magical');
     const legacyAnim = typeof parsed.worldAnimationsEnabled === 'boolean' ? parsed.worldAnimationsEnabled : true;
     const intensity: AnimationIntensity =
       parsed.animationIntensity && ['off', 'subtle', 'full'].includes(parsed.animationIntensity)
@@ -244,6 +246,7 @@ export default function App() {
     () => resolveWorldConfig(state.readingWorld, state.theme, timePhase),
     [state.readingWorld, state.theme, timePhase]
   );
+  const isThemeLocked = activeWorld.isThemeLocked;
 
   useEffect(() => {
     try {
@@ -255,14 +258,14 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (state.theme === 'dark') {
+    if (activeWorld.isDarkSurface) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
     applyWorldCssVars(root, state.readingWorld, state.theme, timePhase);
     setHeroImgFailed(false);
-  }, [state.theme, state.readingWorld, timePhase]);
+  }, [state.theme, state.readingWorld, timePhase, activeWorld.isDarkSurface]);
 
   useEffect(() => {
     ambientAudioEngine.sync({
@@ -306,7 +309,24 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [sleepTimerRemainingSeconds]);
 
-  const handleSelectReadingWorld = (worldId: ReadingWorldId) => {
+  const handleSetTheme = (nextTheme: ThemeMode) => {
+    if (state.readingWorld !== null) return;
+    setState((p) => ({ ...p, theme: nextTheme }));
+  };
+
+  const handleToggleTheme = () => {
+    if (state.readingWorld !== null) return;
+    setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }));
+  };
+
+  const handleSelectReadingWorld = (worldId: ReadingWorldId | null) => {
+    if (worldId === null) {
+      setState((p) => ({
+        ...p,
+        readingWorld: null,
+      }));
+      return;
+    }
     const defaults = buildDefaultSoundChannelStates(worldId);
     setState((p) => ({
       ...p,
@@ -814,7 +834,7 @@ export default function App() {
   return (
     <div
       data-profile-style={profileStyle}
-      data-reading-world={state.readingWorld}
+      data-reading-world={state.readingWorld ?? 'ordinary'}
       className="relative min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-300"
       style={{ fontSize: `${state.fontScale * 100}%` }}
     >
@@ -872,14 +892,16 @@ export default function App() {
             >
               <Search className="h-4 w-4" />
             </button>
-            <button
-              onClick={() => setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--accent-gold)] hover:bg-[var(--bg-elevated)]"
-              aria-label="تغییر پوسته"
-              title={state.theme === 'dark' ? 'پوسته روشن' : 'پوسته تاریک'}
-            >
-              {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            {!isThemeLocked && (
+              <button
+                onClick={handleToggleTheme}
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--accent-gold)] hover:bg-[var(--bg-elevated)]"
+                aria-label="تغییر پوسته"
+                title={state.theme === 'dark' ? 'پوسته روشن' : 'پوسته تاریک'}
+              >
+                {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1102,31 +1124,63 @@ export default function App() {
             </div>
 
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-              <h2 className="font-semibold">ظاهر و نما</h2>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-semibold">ظاهر و نما</h2>
+                <span className="text-xs font-medium text-[var(--accent-gold)]">
+                  {isThemeLocked ? `ظاهر فعال: ${activeWorld.titleFa}` : 'ظاهر عادی برنامه'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-sm text-[var(--text-secondary)]">حالت نمایش</span>
-                <div className="inline-flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1">
+                <div
+                  className={`inline-flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1 ${
+                    isThemeLocked ? 'opacity-50' : ''
+                  }`}
+                >
                   <button
-                    onClick={() => setState((p) => ({ ...p, theme: 'light' }))}
-                    className={`rounded-lg px-4 py-1.5 text-xs font-medium ${
-                      state.theme === 'light' ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]' : 'text-[var(--text-secondary)]'
+                    type="button"
+                    disabled={isThemeLocked}
+                    onClick={() => handleSetTheme('light')}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed ${
+                      !isThemeLocked && state.theme === 'light'
+                        ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                        : 'text-[var(--text-secondary)]'
                     }`}
                   >
                     روشن
                   </button>
                   <button
-                    onClick={() => setState((p) => ({ ...p, theme: 'dark' }))}
-                    className={`rounded-lg px-4 py-1.5 text-xs font-medium ${
-                      state.theme === 'dark' ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]' : 'text-[var(--text-secondary)]'
+                    type="button"
+                    disabled={isThemeLocked}
+                    onClick={() => handleSetTheme('dark')}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed ${
+                      isThemeLocked || state.theme === 'dark'
+                        ? 'bg-[var(--accent-gold)] text-[var(--bg-canvas)]'
+                        : 'text-[var(--text-secondary)]'
                     }`}
                   >
                     تاریک
                   </button>
                 </div>
               </div>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                حالت نمایش عمومی برنامه مستقل از هویت بصری دنیای مطالعه انتخاب‌شده عمل می‌کند.
-              </p>
+              {isThemeLocked ? (
+                <div className="space-y-2.5 rounded-xl border border-[var(--accent-gold)]/30 bg-[var(--bg-elevated)] p-3.5">
+                  <p className="text-xs font-medium text-[var(--accent-gold)]">
+                    این محیط دارای ظاهر اختصاصی و ثابت است.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectReadingWorld(null)}
+                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+                  >
+                    بازگشت به ظاهر عادی برنامه ({state.theme === 'dark' ? 'تاریک' : 'روشن'})
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  در حالت عادی می‌توانید بین پوسته تاریک و روشن جابه‌جا شوید. انتخاب دنیای مطالعه، ظاهر اختصاصی همان فضا را فعال می‌کند.
+                </p>
+              )}
 
               <div className="flex items-center justify-between">
                 <span className="text-sm text-[var(--text-secondary)]">اعداد فارسی</span>
@@ -1261,7 +1315,9 @@ export default function App() {
                 <div
                   className="absolute inset-0"
                   style={{
-                    background: `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ee 0%, ${activeWorld.envTokens.bgCanvas}70 55%, rgba(0,0,0,0.16) 100%)`,
+                    background: activeWorld.isDarkSurface
+                      ? `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ee 0%, ${activeWorld.envTokens.bgCanvas}70 55%, rgba(0,0,0,0.16) 100%)`
+                      : `linear-gradient(to top, ${activeWorld.envTokens.bgSurface}f0 0%, ${activeWorld.envTokens.bgSurface}80 55%, rgba(0,0,0,0.06) 100%)`,
                   }}
                 />
                 <span
@@ -1271,7 +1327,9 @@ export default function App() {
                     color: activeWorld.envTokens.bgCanvas,
                   }}
                 >
-                  فضای فعال · {activeWorld.effectiveTimeLabelFa}
+                  {activeWorld.isImmersiveWorldActive
+                    ? `فضای فعال · ${activeWorld.effectiveTimeLabelFa}`
+                    : `حالت عادی · ${state.theme === 'dark' ? 'پوسته تاریک' : 'پوسته روشن'}`}
                 </span>
                 <div className="absolute inset-x-0 bottom-0 p-4">
                   <div className="text-lg font-bold" style={{ color: activeWorld.envTokens.textPrimary }}>
@@ -1282,6 +1340,11 @@ export default function App() {
                   </p>
                 </div>
               </div>
+              {activeWorld.isImmersiveWorldActive && (
+                <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)]/60 px-3.5 py-2 text-[11px] font-medium text-[var(--accent-gold)]">
+                  این محیط دارای ظاهر اختصاصی و ثابت است.
+                </div>
+              )}
               <div className="flex flex-wrap gap-2.5 p-3.5">
                 <button
                   onClick={() => setAmbientPlaying((prev) => !prev)}
@@ -1294,40 +1357,21 @@ export default function App() {
                   {ambientPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                   <span>{ambientPlaying ? 'توقف صدا' : 'پخش فضای صوتی'}</span>
                 </button>
-                {state.readingWorld === 'magical' ? (
+                {activeWorld.isImmersiveWorldActive ? (
                   <button
-                    onClick={() => setPageTurnTrigger((c) => c + 1)}
+                    onClick={() => handleSelectReadingWorld(null)}
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-transform active:scale-[0.98]"
                   >
-                    <BookOpen className="h-4 w-4 text-[var(--accent-gold)]" />
-                    <span>ورق‌زدن کتاب</span>
+                    <RotateCcw className="h-4 w-4 text-[var(--accent-gold)]" />
+                    <span>بازگشت به حالت عادی</span>
                   </button>
                 ) : (
                   <button
-                    onClick={() => {
-                      const next: AnimationIntensity =
-                        state.animationIntensity === 'off'
-                          ? 'subtle'
-                          : state.animationIntensity === 'subtle'
-                            ? 'full'
-                            : 'off';
-                      setState((p) => ({
-                        ...p,
-                        animationIntensity: next,
-                        worldAnimationsEnabled: next !== 'off',
-                      }));
-                    }}
+                    onClick={() => handleSelectReadingWorld('magical')}
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-transform active:scale-[0.98]"
                   >
                     <Sparkles className="h-4 w-4 text-[var(--accent-gold)]" />
-                    <span>
-                      جلوه:{' '}
-                      {state.animationIntensity === 'off'
-                        ? 'خاموش'
-                        : state.animationIntensity === 'subtle'
-                          ? 'ملایم'
-                          : 'کامل'}
-                    </span>
+                    <span>ورود به کتابخانه جادویی</span>
                   </button>
                 )}
               </div>
@@ -1335,10 +1379,20 @@ export default function App() {
 
             {/* 4 Interactive World Cards */}
             <div className="space-y-2.5">
-              <h2 className="text-sm font-bold">انتخاب دنیای مطالعه</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">انتخاب دنیای مطالعه</h2>
+                {state.readingWorld !== null && (
+                  <button
+                    onClick={() => handleSelectReadingWorld(null)}
+                    className="text-xs font-semibold text-[var(--accent-gold)] hover:underline"
+                  >
+                    خروج از دنیای مطالعه
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {READING_WORLDS.map((w) => {
-                  const preview = resolveWorldConfig(w.id, state.theme, timePhase);
+                  const preview = resolveWorldPreview(w.id, timePhase);
                   const env = preview.envTokens;
                   const isSelected = state.readingWorld === w.id;
                   return (
@@ -1924,7 +1978,9 @@ export default function App() {
                 <div
                   className="absolute inset-0"
                   style={{
-                    background: `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ea 0%, ${activeWorld.envTokens.bgCanvas}68 55%, rgba(0,0,0,0.16) 100%)`,
+                    background: activeWorld.isDarkSurface
+                      ? `linear-gradient(to top, ${activeWorld.envTokens.bgCanvas}ea 0%, ${activeWorld.envTokens.bgCanvas}68 55%, rgba(0,0,0,0.16) 100%)`
+                      : `linear-gradient(to top, ${activeWorld.envTokens.bgSurface}f0 0%, ${activeWorld.envTokens.bgSurface}78 55%, rgba(0,0,0,0.04) 100%)`,
                   }}
                 />
                 <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-3 p-4">
@@ -1967,7 +2023,9 @@ export default function App() {
                       }}
                       style={{
                         borderColor: activeWorld.envTokens.borderHairline,
-                        backgroundColor: `${activeWorld.envTokens.bgSurface}cc`,
+                        backgroundColor: activeWorld.isDarkSurface
+                          ? `${activeWorld.envTokens.bgSurface}cc`
+                          : `${activeWorld.envTokens.bgSurface}e6`,
                         color: activeWorld.envTokens.accentGold,
                       }}
                       className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border backdrop-blur-sm"
@@ -1976,21 +2034,25 @@ export default function App() {
                     >
                       <Sparkles className="h-4 w-4" />
                     </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setState((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }));
-                      }}
-                      style={{
-                        borderColor: activeWorld.envTokens.borderHairline,
-                        backgroundColor: `${activeWorld.envTokens.bgSurface}cc`,
-                        color: activeWorld.envTokens.accentGold,
-                      }}
-                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border backdrop-blur-sm"
-                      aria-label="تغییر پوسته"
-                    >
-                      {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                    </button>
+                    {!isThemeLocked && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleTheme();
+                        }}
+                        style={{
+                          borderColor: activeWorld.envTokens.borderHairline,
+                          backgroundColor: activeWorld.isDarkSurface
+                            ? `${activeWorld.envTokens.bgSurface}cc`
+                            : `${activeWorld.envTokens.bgSurface}e6`,
+                          color: activeWorld.envTokens.accentGold,
+                        }}
+                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border backdrop-blur-sm"
+                        aria-label="تغییر پوسته"
+                      >
+                        {state.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2321,7 +2383,11 @@ export default function App() {
                 className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-gold)] hover:underline"
               >
                 <Volume2 className="h-3.5 w-3.5" />
-                <span>فضای فعال: {activeWorld.titleFa} · {activeWorld.effectiveTimeLabelFa}</span>
+                <span>
+                  {activeWorld.isImmersiveWorldActive
+                    ? `فضای فعال: ${activeWorld.titleFa} · ${activeWorld.effectiveTimeLabelFa}`
+                    : `حالت عادی · ${activeWorld.badgeFa}`}
+                </span>
               </button>
             </div>
 

@@ -251,7 +251,7 @@ fun ReadingRoomScreen(
     effectiveReducedMotion: Boolean = prefs.reducedMotion,
     sleepTimerMinutes: Int,
     sleepTimerRemainingSeconds: Long,
-    onSelectWorld: (ReadingWorld) -> Unit,
+    onSelectWorld: (ReadingWorld?) -> Unit,
     onSelectAnimationIntensity: (AnimationIntensity) -> Unit,
     onToggleParticles: (Boolean) -> Unit,
     onToggleLightingEffects: (Boolean) -> Unit,
@@ -268,13 +268,14 @@ fun ReadingRoomScreen(
 ) {
     val c = LocalKetabkhanehColors.current
     val activeWorldConfig = LocalReadingWorldConfig.current
+    val activeWorld = prefs.activeReadingWorld
     var showAllSoundChannels by remember { mutableStateOf(false) }
     var personalizationExpanded by remember { mutableStateOf(true) }
 
-    val worldPrimaryIds = remember(prefs.readingWorld) {
+    val worldPrimaryIds = remember(prefs.soundscapeWorld) {
         activeWorldConfig.defaultSoundscape.map { it.soundId }
     }
-    val extraSoundIds = remember(prefs.readingWorld) {
+    val extraSoundIds = remember(prefs.soundscapeWorld) {
         AmbientSoundId.entries.filterNot { it in worldPrimaryIds }
     }
 
@@ -313,6 +314,9 @@ fun ReadingRoomScreen(
             ) {
                 Column {
                     val env = activeWorldConfig.envColors
+                    val showcaseTitle = activeWorld?.titleFa ?: "ظاهر عادی برنامه"
+                    val showcaseSubtitle = activeWorld?.subtitleFa
+                        ?: "برای ورود به فضای اختصاصی با ظاهر ثابت، نورپردازی و صدای محیطی، یکی از چهار دنیای مطالعه را انتخاب کنید."
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -330,7 +334,7 @@ fun ReadingRoomScreen(
                         ) { heroRes ->
                             Image(
                                 painter = painterResource(id = heroRes),
-                                contentDescription = activeWorldConfig.world.titleFa,
+                                contentDescription = showcaseTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -363,7 +367,11 @@ fun ReadingRoomScreen(
                             color = env.primaryGold
                         ) {
                             Text(
-                                text = "فضای فعال · ${activeWorldConfig.effectiveTimeLabelFa}",
+                                text = if (activeWorld != null) {
+                                    "فضای فعال · ${activeWorldConfig.effectiveTimeLabelFa}"
+                                } else {
+                                    activeWorldConfig.effectiveTimeLabelFa
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = env.background,
@@ -376,19 +384,27 @@ fun ReadingRoomScreen(
                                 .padding(14.dp)
                         ) {
                             Text(
-                                text = activeWorldConfig.world.titleFa,
+                                text = showcaseTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = env.primaryText
                             )
                             Text(
-                                text = activeWorldConfig.world.subtitleFa,
+                                text = showcaseSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = env.secondaryText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    if (activeWorld != null) {
+                        Text(
+                            text = "این محیط دارای ظاهر اختصاصی و ثابت است.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.primaryGold,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)
+                        )
                     }
                     Row(
                         modifier = Modifier
@@ -412,19 +428,19 @@ fun ReadingRoomScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(if (prefs.ambientAudioPlaying) "توقف صدا" else "پخش فضای صوتی")
                         }
-                        if (prefs.readingWorld == ReadingWorld.MAGICAL_LIBRARY) {
+                        if (activeWorld != null) {
                             OutlinedButton(
-                                onClick = onTriggerPageTurn,
+                                onClick = { onSelectWorld(null) },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.AutoStories,
+                                    imageVector = Icons.Outlined.ExitToApp,
                                     contentDescription = null,
                                     tint = c.primaryGold,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("ورق‌زدن کتاب")
+                                Text("بازگشت به حالت عادی")
                             }
                         } else {
                             OutlinedButton(
@@ -457,7 +473,7 @@ fun ReadingRoomScreen(
             }
         }
 
-        // A. Environment Selection (4 Interactive Preview Cards with press & active-state transitions)
+        // A. Environment Selection (4 Fixed-Theme Preview Cards)
         item {
             Text("انتخاب دنیای مطالعه", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
             Spacer(Modifier.height(10.dp))
@@ -469,9 +485,9 @@ fun ReadingRoomScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowWorlds.forEach { world ->
-                            val previewCfg = ReadingWorldCatalog.resolve(world, prefs.themeMode, environmentTimePhase)
+                            val previewCfg = ReadingWorldCatalog.resolveWorldPreview(world, environmentTimePhase)
                             val previewEnv = previewCfg.envColors
-                            val isSelected = prefs.readingWorld == world
+                            val isSelected = activeWorld == world
                             val interactionSource = remember { MutableInteractionSource() }
                             val isPressed by interactionSource.collectIsPressedAsState()
                             val cardScale by animateFloatAsState(
@@ -826,7 +842,7 @@ fun ReadingRoomScreen(
                             )
                         }
 
-                        if (prefs.readingWorld == ReadingWorld.RAINY_READING_ROOM) {
+                        if (activeWorld == ReadingWorld.RAINY_READING_ROOM) {
                             Spacer(Modifier.height(10.dp))
                             HorizontalDivider(color = c.hairlineBorder, thickness = 0.6.dp)
                             Spacer(Modifier.height(10.dp))

@@ -220,6 +220,7 @@ fun KetabkhanehNavHost(viewModel: MainViewModel) {
                     prefs = prefs,
                     pdfStorageBytes = pdfStorageBytes,
                     onToggleTheme = viewModel::toggleTheme,
+                    onLeaveReadingWorld = viewModel::leaveReadingWorld,
                     onTogglePersianDigits = viewModel::setPersianDigits,
                     onFontScaleChange = viewModel::setFontScale,
                     onToggleReminder = viewModel::setDailyReminder,

@@ -34,7 +34,8 @@ export function isRainyNightState(phase: EnvironmentTimePhase): boolean {
   return phase === 'night';
 }
 
-export function describeWorldTimeStateFa(worldId: ReadingWorldId, phase: EnvironmentTimePhase): string {
+export function describeWorldTimeStateFa(worldId: ReadingWorldId | null, phase: EnvironmentTimePhase): string {
+  if (!worldId) return 'حالت عادی برنامه';
   switch (worldId) {
     case 'magical':
       return 'گرگ‌ومیش جادویی همیشگی';

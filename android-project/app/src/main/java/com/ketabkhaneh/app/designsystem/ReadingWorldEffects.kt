@@ -221,6 +221,7 @@ fun ReadingWorldBackdrop(
                 val secGlow = 0.10f * luminanceScale * (0.45f + 0.55f * smoothIntensity)
 
                 when (targetWorld) {
+                    null -> Unit
                     ReadingWorld.MAGICAL_LIBRARY -> {
                         if (lightingEffectsEnabled) {
                             val flickerA = 0.86f +
@@ -643,6 +644,7 @@ fun HeroAtmosphereOverlay(
         0.2f
     }
 
+    val activeWorld = worldConfig.world ?: return
     if (!activeMotion && !lightingEffectsEnabled) return
 
     Canvas(modifier = modifier.fillMaxSize()) {
@@ -650,7 +652,7 @@ fun HeroAtmosphereOverlay(
         val h = size.height
         val intensityScale = if (activeMotion) animationIntensity.scale else 0.4f
 
-        when (worldConfig.world) {
+        when (activeWorld) {
             ReadingWorld.MAGICAL_LIBRARY -> {
                 if (lightingEffectsEnabled) {
                     val glowPulse = 0.85f + 0.15f * sin(animProgress * 2f * PI.toFloat() * 4f)

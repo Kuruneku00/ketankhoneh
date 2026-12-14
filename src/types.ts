@@ -90,7 +90,7 @@ export interface DiaryEntry {
 
 export interface AppState {
   theme: ThemeMode;
-  readingWorld: ReadingWorldId;
+  readingWorld: ReadingWorldId | null;
   animationIntensity: AnimationIntensity;
   worldAnimationsEnabled: boolean;
   particlesEnabled: boolean;

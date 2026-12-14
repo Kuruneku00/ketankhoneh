@@ -2,6 +2,7 @@ import { AmbientSoundId, EnvironmentTimePhase, ReadingWorldId, ThemeMode } from 
 import { describeWorldTimeStateFa, isRainyNightState } from './environmentTime';
 
 import heroMagicalDark from '../assets/images/grand_library_hero_1797086362295.jpg';
+import heroOrdinaryLight from '../assets/images/hero_light_library_1797091704033.jpg';
 import heroRainyDark from '../assets/images/hero_rainy_library_dark_1797092891573.jpg';
 import heroRainyLight from '../assets/images/hero_rainy_library_light_1797092890909.jpg';
 import heroClassicDark from '../assets/images/hero_classic_study_dark_1797092891302.jpg';
@@ -36,7 +37,15 @@ export interface ReadingWorldMeta {
   defaultSoundscape: SoundPresetChannel[];
 }
 
-export interface ResolvedReadingWorld extends ReadingWorldMeta {
+export interface ResolvedReadingWorld {
+  id: ReadingWorldId | null;
+  titleFa: string;
+  subtitleFa: string;
+  badgeFa: string;
+  defaultSoundscape: SoundPresetChannel[];
+  isImmersiveWorldActive: boolean;
+  isThemeLocked: boolean;
+  isDarkSurface: boolean;
   theme: ThemeMode;
   timePhase: EnvironmentTimePhase;
   effectiveTimeLabelFa: string;
@@ -114,48 +123,48 @@ export const READING_WORLDS: ReadingWorldMeta[] = [
   },
 ];
 
-// Fixed World Environmental Tokens (independent of global Light/Dark mode)
+// Dedicated Fixed Dark Palettes for Each Immersive Reading World (never overridden by Light Theme)
 const ENV_MAGICAL: WorldPaletteTokens = {
-  bgCanvas: '#17151B',
-  bgSurface: '#211D27',
-  bgElevated: '#2A2431',
-  textPrimary: '#F3EDE4',
-  textSecondary: '#B9AFB2',
-  accentGold: '#C6A15B',
+  bgCanvas: '#191315',
+  bgSurface: '#231B1E',
+  bgElevated: '#2E2327',
+  textPrimary: '#F6EFE4',
+  textSecondary: '#CBBBA8',
+  accentGold: '#D4AB60',
   accentDanger: '#C76D6D',
-  borderHairline: 'rgba(198, 161, 91, 0.20)',
-  borderMagical: 'rgba(198, 161, 91, 0.34)',
-  borderMagicalInner: 'rgba(198, 161, 91, 0.20)',
-  ambientGlow: 'rgba(198, 161, 91, 0.22)',
-  secondaryGlow: 'rgba(142, 129, 159, 0.14)',
+  borderHairline: 'rgba(212, 171, 96, 0.20)',
+  borderMagical: 'rgba(212, 171, 96, 0.34)',
+  borderMagicalInner: 'rgba(212, 171, 96, 0.20)',
+  ambientGlow: 'rgba(224, 169, 84, 0.24)',
+  secondaryGlow: 'rgba(156, 123, 99, 0.14)',
 };
 
 const ENV_RAINY_DAY: WorldPaletteTokens = {
-  bgCanvas: '#283543',
-  bgSurface: '#314152',
-  bgElevated: '#3D5064',
-  textPrimary: '#F2F6FA',
-  textSecondary: '#C5D4E2',
+  bgCanvas: '#192431',
+  bgSurface: '#223041',
+  bgElevated: '#2C3D52',
+  textPrimary: '#F1F5FA',
+  textSecondary: '#BBD0E3',
   accentGold: '#E0A960',
   accentDanger: '#D67A7A',
-  borderHairline: 'rgba(174, 197, 218, 0.24)',
+  borderHairline: 'rgba(159, 184, 209, 0.20)',
   borderMagical: 'rgba(224, 169, 96, 0.34)',
-  borderMagicalInner: 'rgba(174, 197, 218, 0.22)',
-  ambientGlow: 'rgba(147, 179, 208, 0.26)',
-  secondaryGlow: 'rgba(224, 169, 96, 0.18)',
+  borderMagicalInner: 'rgba(159, 184, 209, 0.18)',
+  ambientGlow: 'rgba(147, 179, 208, 0.24)',
+  secondaryGlow: 'rgba(224, 169, 96, 0.16)',
 };
 
 const ENV_RAINY_NIGHT: WorldPaletteTokens = {
-  bgCanvas: '#10161F',
-  bgSurface: '#18212E',
-  bgElevated: '#212D3E',
+  bgCanvas: '#101722',
+  bgSurface: '#182231',
+  bgElevated: '#212F42',
   textPrimary: '#EDF2F7',
-  textSecondary: '#A7B6C8',
+  textSecondary: '#A7B8CA',
   accentGold: '#D69F58',
   accentDanger: '#C96F6F',
-  borderHairline: 'rgba(159, 180, 201, 0.18)',
+  borderHairline: 'rgba(142, 167, 194, 0.17)',
   borderMagical: 'rgba(214, 159, 88, 0.30)',
-  borderMagicalInner: 'rgba(159, 180, 201, 0.16)',
+  borderMagicalInner: 'rgba(142, 167, 194, 0.16)',
   ambientGlow: 'rgba(107, 146, 184, 0.24)',
   secondaryGlow: 'rgba(214, 159, 88, 0.15)',
 };
@@ -165,12 +174,12 @@ const ENV_CLASSIC_DAY: WorldPaletteTokens = {
   bgSurface: '#2D241C',
   bgElevated: '#3A2E24',
   textPrimary: '#F7EFE4',
-  textSecondary: '#CEBFA9',
+  textSecondary: '#D2C3AC',
   accentGold: '#D6AF6B',
   accentDanger: '#C9736B',
-  borderHairline: 'rgba(214, 175, 107, 0.20)',
+  borderHairline: 'rgba(214, 175, 107, 0.19)',
   borderMagical: 'rgba(214, 175, 107, 0.32)',
-  borderMagicalInner: 'rgba(180, 143, 85, 0.20)',
+  borderMagicalInner: 'rgba(158, 131, 104, 0.20)',
   ambientGlow: 'rgba(221, 200, 162, 0.22)',
   secondaryGlow: 'rgba(140, 115, 91, 0.16)',
 };
@@ -180,32 +189,47 @@ const ENV_CLASSIC_NIGHT: WorldPaletteTokens = {
   bgSurface: '#241D17',
   bgElevated: '#30261E',
   textPrimary: '#F5ECE0',
-  textSecondary: '#C2B29F',
+  textSecondary: '#C4B4A0',
   accentGold: '#CCA35E',
   accentDanger: '#C46C65',
   borderHairline: 'rgba(204, 163, 94, 0.17)',
   borderMagical: 'rgba(204, 163, 94, 0.30)',
-  borderMagicalInner: 'rgba(168, 131, 75, 0.18)',
-  ambientGlow: 'rgba(204, 163, 94, 0.22)',
+  borderMagicalInner: 'rgba(140, 115, 91, 0.18)',
+  ambientGlow: 'rgba(190, 141, 75, 0.22)',
   secondaryGlow: 'rgba(140, 115, 91, 0.16)',
 };
 
 const ENV_OBSERVATORY: WorldPaletteTokens = {
-  bgCanvas: '#0E1222',
-  bgSurface: '#161C33',
-  bgElevated: '#1F2744',
+  bgCanvas: '#0B1020',
+  bgSurface: '#131A31',
+  bgElevated: '#1C2645',
   textPrimary: '#EEF2FF',
-  textSecondary: '#A8B2D1',
+  textSecondary: '#A9B4D4',
   accentGold: '#D9BA73',
   accentDanger: '#CB6E7A',
-  borderHairline: 'rgba(157, 142, 214, 0.18)',
+  borderHairline: 'rgba(158, 140, 224, 0.18)',
   borderMagical: 'rgba(217, 186, 115, 0.30)',
-  borderMagicalInner: 'rgba(157, 142, 214, 0.18)',
-  ambientGlow: 'rgba(157, 142, 214, 0.24)',
+  borderMagicalInner: 'rgba(158, 140, 224, 0.18)',
+  ambientGlow: 'rgba(158, 140, 224, 0.24)',
   secondaryGlow: 'rgba(217, 186, 115, 0.16)',
 };
 
-const GLOBAL_LIGHT_BASE: WorldPaletteTokens = {
+const ORDINARY_DARK_BASE: WorldPaletteTokens = {
+  bgCanvas: '#17151B',
+  bgSurface: '#211D27',
+  bgElevated: '#2A2431',
+  textPrimary: '#F3EDE4',
+  textSecondary: '#B9AFB2',
+  accentGold: '#C6A15B',
+  accentDanger: '#C76D6D',
+  borderHairline: 'rgba(198, 161, 91, 0.16)',
+  borderMagical: 'rgba(198, 161, 91, 0.30)',
+  borderMagicalInner: 'rgba(198, 161, 91, 0.18)',
+  ambientGlow: 'rgba(198, 161, 91, 0.20)',
+  secondaryGlow: 'rgba(142, 129, 159, 0.14)',
+};
+
+const ORDINARY_LIGHT_BASE: WorldPaletteTokens = {
   bgCanvas: '#F3EBDD',
   bgSurface: '#FFF9EF',
   bgElevated: '#FFFFFF',
@@ -220,36 +244,35 @@ const GLOBAL_LIGHT_BASE: WorldPaletteTokens = {
   secondaryGlow: 'rgba(181, 142, 84, 0.12)',
 };
 
-function resolveGlobalTokens(worldId: ReadingWorldId, theme: ThemeMode, envTokens: WorldPaletteTokens): WorldPaletteTokens {
-  if (theme === 'dark') {
-    switch (worldId) {
-      case 'magical':
-        return ENV_MAGICAL;
-      case 'rainy':
-        return ENV_RAINY_NIGHT;
-      case 'classic':
-        return ENV_CLASSIC_NIGHT;
-      case 'observatory':
-        return ENV_OBSERVATORY;
-    }
-  }
-  const worldLightAccents: Record<ReadingWorldId, Partial<WorldPaletteTokens>> = {
-    magical: {},
-    rainy: { accentGold: '#8E6330', borderMagical: 'rgba(142, 99, 48, 0.26)', ambientGlow: envTokens.ambientGlow, secondaryGlow: envTokens.secondaryGlow },
-    classic: { accentGold: '#946B34', borderMagical: 'rgba(148, 107, 52, 0.28)', ambientGlow: envTokens.ambientGlow, secondaryGlow: envTokens.secondaryGlow },
-    observatory: { accentGold: '#8B6C39', borderMagical: 'rgba(110, 95, 168, 0.28)', ambientGlow: envTokens.ambientGlow, secondaryGlow: envTokens.secondaryGlow },
-  };
-  return {
-    ...GLOBAL_LIGHT_BASE,
-    ...worldLightAccents[worldId],
-  };
-}
-
 export function resolveWorldConfig(
-  worldId: ReadingWorldId,
+  worldId: ReadingWorldId | null,
   theme: ThemeMode,
   timePhase: EnvironmentTimePhase = 'night'
 ): ResolvedReadingWorld {
+  if (!worldId) {
+    const ordinaryTokens = theme === 'dark' ? ORDINARY_DARK_BASE : ORDINARY_LIGHT_BASE;
+    return {
+      id: null,
+      titleFa: 'حالت عادی برنامه',
+      subtitleFa: 'نمای استاندارد کتابخانه با قابلیت انتخاب پوسته روشن یا تاریک',
+      badgeFa: theme === 'dark' ? 'پوسته تاریک' : 'پوسته روشن',
+      defaultSoundscape: READING_WORLDS[0].defaultSoundscape,
+      isImmersiveWorldActive: false,
+      isThemeLocked: false,
+      isDarkSurface: theme === 'dark',
+      theme,
+      timePhase,
+      effectiveTimeLabelFa: `حالت عادی برنامه (${theme === 'dark' ? 'تاریک' : 'روشن'})`,
+      heroImg: theme === 'dark' ? heroMagicalDark : heroOrdinaryLight,
+      heroAlt:
+        theme === 'dark'
+          ? 'کتابخانه شخصی با فضای تاریک و نور گرم مطالعه'
+          : 'کتابخانه شخصی روشن با قفسه‌های چوبی و نور طبیعی روز',
+      tokens: ordinaryTokens,
+      envTokens: ordinaryTokens,
+    };
+  }
+
   const meta = READING_WORLDS.find((w) => w.id === worldId) ?? READING_WORLDS[0];
   const effectiveTimeLabelFa = describeWorldTimeStateFa(meta.id, timePhase);
 
@@ -286,23 +309,35 @@ export function resolveWorldConfig(
       break;
   }
 
+  // Strictly lock global UI tokens to the world's dedicated fixed dark palette
   return {
     ...meta,
-    theme,
+    isImmersiveWorldActive: true,
+    isThemeLocked: true,
+    isDarkSurface: true,
+    theme: 'dark',
     timePhase: effectivePhase,
     effectiveTimeLabelFa,
     heroImg,
     heroAlt,
-    tokens: resolveGlobalTokens(meta.id, theme, envTokens),
+    tokens: envTokens,
     envTokens,
   };
 }
 
-export function buildDefaultSoundChannelStates(worldId: ReadingWorldId): {
+export function resolveWorldPreview(
+  worldId: ReadingWorldId,
+  timePhase: EnvironmentTimePhase = 'night'
+): ResolvedReadingWorld {
+  return resolveWorldConfig(worldId, 'dark', timePhase);
+}
+
+export function buildDefaultSoundChannelStates(worldId: ReadingWorldId | null): {
   enabled: Record<AmbientSoundId, boolean>;
   volume: Record<AmbientSoundId, number>;
 } {
-  const meta = READING_WORLDS.find((w) => w.id === worldId) ?? READING_WORLDS[0];
+  const effectiveId = worldId ?? 'magical';
+  const meta = READING_WORLDS.find((w) => w.id === effectiveId) ?? READING_WORLDS[0];
   const presetMap = new Map(meta.defaultSoundscape.map((p) => [p.soundId, p]));
   const enabled = {} as Record<AmbientSoundId, boolean>;
   const volume = {} as Record<AmbientSoundId, number>;
@@ -316,7 +351,7 @@ export function buildDefaultSoundChannelStates(worldId: ReadingWorldId): {
 
 export function applyWorldCssVars(
   root: HTMLElement,
-  worldId: ReadingWorldId,
+  worldId: ReadingWorldId | null,
   theme: ThemeMode,
   timePhase: EnvironmentTimePhase = 'night'
 ): void {

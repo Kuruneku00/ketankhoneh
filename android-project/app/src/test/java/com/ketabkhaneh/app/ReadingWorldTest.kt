@@ -6,8 +6,14 @@ import com.ketabkhaneh.app.database.AnimationIntensity
 import com.ketabkhaneh.app.database.AppThemeMode
 import com.ketabkhaneh.app.database.EnvironmentTimePhase
 import com.ketabkhaneh.app.database.ReadingWorld
+import com.ketabkhaneh.app.designsystem.ClassicStudyDayEnvColors
+import com.ketabkhaneh.app.designsystem.ClassicStudyNightEnvColors
 import com.ketabkhaneh.app.designsystem.DarkAcademiaColors
 import com.ketabkhaneh.app.designsystem.LightParchmentColors
+import com.ketabkhaneh.app.designsystem.MagicalEnvironmentColors
+import com.ketabkhaneh.app.designsystem.ObservatoryPermanentNightColors
+import com.ketabkhaneh.app.designsystem.RainyDayEnvironmentColors
+import com.ketabkhaneh.app.designsystem.RainyNightEnvironmentColors
 import com.ketabkhaneh.app.designsystem.ReadingWorldCatalog
 import com.ketabkhaneh.app.settings.AppPreferences
 import com.ketabkhaneh.app.settings.defaultEnabledMapFor
@@ -15,75 +21,118 @@ import com.ketabkhaneh.app.settings.defaultVolumeMapFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReadingWorldTest {
 
     @Test
-    fun freshInstallDefaultsToDarkThemeWithMagicalLibrary() {
+    fun freshInstallDefaultsToUnlockedDarkThemeWithNoActiveWorld() {
         val defaults = AppPreferences()
         assertEquals(AppThemeMode.DARK, defaults.themeMode)
-        assertEquals(ReadingWorld.MAGICAL_LIBRARY, defaults.readingWorld)
+        assertNull(defaults.activeReadingWorld)
+        assertFalse(defaults.isImmersiveWorldActive)
+        assertFalse(defaults.isThemeLocked)
+        assertEquals(ReadingWorld.MAGICAL_LIBRARY, defaults.soundscapeWorld)
         assertFalse(defaults.onboardingCompleted)
     }
 
     @Test
-    fun globalThemeTracksThemeModeIndependentlyOfReadingWorld() {
+    fun ordinaryModeFollowsSavedDarkOrLightThemeAndRestoresWhenLeavingWorld() {
+        val ordinaryDark = ReadingWorldCatalog.resolve(null, AppThemeMode.DARK, EnvironmentTimePhase.NIGHT)
+        val ordinaryLight = ReadingWorldCatalog.resolve(null, AppThemeMode.LIGHT, EnvironmentTimePhase.DAY)
+
+        assertFalse(ordinaryDark.isImmersiveWorldActive)
+        assertFalse(ordinaryDark.isThemeLocked)
+        assertTrue(ordinaryDark.colors.isDark)
+        assertEquals(DarkAcademiaColors, ordinaryDark.colors)
+        assertEquals(R.drawable.hero_grand_library, ordinaryDark.heroDrawableRes)
+
+        assertFalse(ordinaryLight.isImmersiveWorldActive)
+        assertFalse(ordinaryLight.isThemeLocked)
+        assertFalse(ordinaryLight.colors.isDark)
+        assertEquals(LightParchmentColors, ordinaryLight.colors)
+        assertEquals(R.drawable.hero_grand_library_light, ordinaryLight.heroDrawableRes)
+    }
+
+    @Test
+    fun everyImmersiveWorldLocksGlobalAndEnvColorsToDedicatedFixedDarkThemeEvenUnderLightMode() {
         for (world in ReadingWorld.entries) {
             for (phase in EnvironmentTimePhase.entries) {
-                val darkCfg = ReadingWorldCatalog.resolve(world, AppThemeMode.DARK, phase)
-                val lightCfg = ReadingWorldCatalog.resolve(world, AppThemeMode.LIGHT, phase)
+                val withDark = ReadingWorldCatalog.resolve(world, AppThemeMode.DARK, phase)
+                val withLight = ReadingWorldCatalog.resolve(world, AppThemeMode.LIGHT, phase)
 
-                assertTrue(darkCfg.colors.isDark)
-                assertFalse(lightCfg.colors.isDark)
-                // World identity (envColors & hero artwork) stays fixed regardless of global Light/Dark toggle
-                assertEquals(darkCfg.envColors, lightCfg.envColors)
-                assertEquals(darkCfg.heroDrawableRes, lightCfg.heroDrawableRes)
+                assertTrue(withDark.isImmersiveWorldActive)
+                assertTrue(withDark.isThemeLocked)
+                assertTrue(withLight.isImmersiveWorldActive)
+                assertTrue(withLight.isThemeLocked)
+
+                // Light Theme MUST NEVER leak into any immersive world
+                assertTrue(withDark.colors.isDark)
+                assertTrue(withLight.colors.isDark)
+                assertNotEquals(LightParchmentColors, withLight.colors)
+                assertEquals(withDark.colors, withLight.colors)
+                assertEquals(withDark.envColors, withLight.envColors)
+                assertEquals(withDark.colors, withDark.envColors)
+                assertEquals(withDark.heroDrawableRes, withLight.heroDrawableRes)
             }
         }
     }
 
     @Test
-    fun magicalLibraryPreservesOriginalDarkAndLightGlobalPalettesAndFixedIdentity() {
-        val darkResolved = ReadingWorldCatalog.resolve(ReadingWorld.MAGICAL_LIBRARY, AppThemeMode.DARK, EnvironmentTimePhase.DAY)
-        val lightResolved = ReadingWorldCatalog.resolve(ReadingWorld.MAGICAL_LIBRARY, AppThemeMode.LIGHT, EnvironmentTimePhase.NIGHT)
-
-        assertEquals(DarkAcademiaColors, darkResolved.colors)
-        assertEquals(LightParchmentColors, lightResolved.colors)
-        assertEquals(DarkAcademiaColors, darkResolved.envColors)
-        assertEquals(DarkAcademiaColors, lightResolved.envColors)
-        assertEquals(darkResolved.heroDrawableRes, lightResolved.heroDrawableRes)
+    fun magicalLibraryLocksToDeepMagicalBrownPalette() {
+        val cfg = ReadingWorldCatalog.resolve(ReadingWorld.MAGICAL_LIBRARY, AppThemeMode.LIGHT, EnvironmentTimePhase.DAY)
+        assertEquals(MagicalEnvironmentColors, cfg.colors)
+        assertEquals(MagicalEnvironmentColors, cfg.envColors)
+        assertEquals(R.drawable.hero_grand_library, cfg.heroDrawableRes)
+        assertTrue(cfg.colors.isDark)
     }
 
     @Test
-    fun rainyReadingRoomSwitchesAutomaticallyByLocalTimeNotAppTheme() {
-        val rainyDayInDarkMode = ReadingWorldCatalog.resolve(
-            ReadingWorld.RAINY_READING_ROOM,
-            AppThemeMode.DARK,
-            EnvironmentTimePhase.DAY
-        )
-        val rainyDayInLightMode = ReadingWorldCatalog.resolve(
+    fun rainyReadingRoomSwitchesDayAndNightLightingWhileStayingDarkBlueGray() {
+        val rainyDay = ReadingWorldCatalog.resolve(
             ReadingWorld.RAINY_READING_ROOM,
             AppThemeMode.LIGHT,
             EnvironmentTimePhase.DAY
         )
-        val rainyNightInLightMode = ReadingWorldCatalog.resolve(
+        val rainyNight = ReadingWorldCatalog.resolve(
             ReadingWorld.RAINY_READING_ROOM,
             AppThemeMode.LIGHT,
             EnvironmentTimePhase.NIGHT
         )
 
-        assertEquals(rainyDayInDarkMode.heroDrawableRes, rainyDayInLightMode.heroDrawableRes)
-        assertEquals(rainyDayInDarkMode.envColors, rainyDayInLightMode.envColors)
-        assertNotEquals(rainyDayInLightMode.heroDrawableRes, rainyNightInLightMode.heroDrawableRes)
-        assertNotEquals(rainyDayInLightMode.envColors, rainyNightInLightMode.envColors)
-        assertEquals(R.drawable.hero_rainy_library_light, rainyDayInLightMode.heroDrawableRes)
-        assertEquals(R.drawable.hero_rainy_library_dark, rainyNightInLightMode.heroDrawableRes)
+        assertTrue(rainyDay.colors.isDark)
+        assertTrue(rainyNight.colors.isDark)
+        assertEquals(RainyDayEnvironmentColors, rainyDay.colors)
+        assertEquals(RainyNightEnvironmentColors, rainyNight.colors)
+        assertNotEquals(rainyDay.colors, rainyNight.colors)
+        assertEquals(R.drawable.hero_rainy_library_light, rainyDay.heroDrawableRes)
+        assertEquals(R.drawable.hero_rainy_library_dark, rainyNight.heroDrawableRes)
     }
 
     @Test
-    fun nightObservatoryIsPermanentlyNightAcrossAllClocksAndGlobalThemes() {
+    fun classicStudyMaintainsRichDarkWoodIdentityAcrossDayAndNight() {
+        val classicDay = ReadingWorldCatalog.resolve(
+            ReadingWorld.CLASSIC_STUDY,
+            AppThemeMode.LIGHT,
+            EnvironmentTimePhase.DAY
+        )
+        val classicNight = ReadingWorldCatalog.resolve(
+            ReadingWorld.CLASSIC_STUDY,
+            AppThemeMode.DARK,
+            EnvironmentTimePhase.NIGHT
+        )
+
+        assertTrue(classicDay.colors.isDark)
+        assertTrue(classicNight.colors.isDark)
+        assertEquals(ClassicStudyDayEnvColors, classicDay.colors)
+        assertEquals(ClassicStudyNightEnvColors, classicNight.colors)
+        assertEquals(R.drawable.hero_classic_study_dark, classicDay.heroDrawableRes)
+    }
+
+    @Test
+    fun nightObservatoryIsPermanentlyMidnightBlueAcrossAllClocksAndGlobalThemes() {
         val obsDayLight = ReadingWorldCatalog.resolve(
             ReadingWorld.NIGHT_OBSERVATORY,
             AppThemeMode.LIGHT,
@@ -97,36 +146,31 @@ class ReadingWorldTest {
 
         assertEquals(EnvironmentTimePhase.NIGHT, obsDayLight.timePhase)
         assertEquals(EnvironmentTimePhase.NIGHT, obsNightDark.timePhase)
+        assertEquals(ObservatoryPermanentNightColors, obsDayLight.colors)
+        assertEquals(ObservatoryPermanentNightColors, obsNightDark.colors)
         assertEquals(R.drawable.hero_observatory_dark, obsDayLight.heroDrawableRes)
-        assertEquals(obsNightDark.heroDrawableRes, obsDayLight.heroDrawableRes)
-        assertEquals(obsNightDark.envColors, obsDayLight.envColors)
+        assertTrue(obsDayLight.colors.isDark)
     }
 
     @Test
     fun offlineEnvironmentTimeResolverCoversDayEveningAndNightAcrossSeasons() {
-        // Midday in winter and summer is DAY
         assertEquals(EnvironmentTimePhase.DAY, EnvironmentTimeResolver.resolveForMinuteOfDay(10, 12 * 60))
         assertEquals(EnvironmentTimePhase.DAY, EnvironmentTimeResolver.resolveForMinuteOfDay(175, 12 * 60))
-        // Midnight and pre-dawn are NIGHT
         assertEquals(EnvironmentTimePhase.NIGHT, EnvironmentTimeResolver.resolveForMinuteOfDay(10, 2 * 60))
         assertEquals(EnvironmentTimePhase.NIGHT, EnvironmentTimeResolver.resolveForMinuteOfDay(175, 23 * 60))
-        // Late winter afternoon around 17:00 transitions into EVENING
         assertEquals(EnvironmentTimePhase.EVENING, EnvironmentTimeResolver.resolveForMinuteOfDay(355, 16 * 60 + 50))
     }
 
     @Test
-    fun everyWorldHasValidDistinctPaletteAndDefaultSoundscape() {
-        val darkBackgrounds = ReadingWorld.entries.map {
-            ReadingWorldCatalog.resolve(it, AppThemeMode.DARK, EnvironmentTimePhase.NIGHT).colors.background
+    fun everyWorldHasDistinctPaletteAndDefaultSoundscape() {
+        val lockedBackgrounds = ReadingWorld.entries.map {
+            ReadingWorldCatalog.resolve(it, AppThemeMode.LIGHT, EnvironmentTimePhase.DAY).colors.background
         }.toSet()
-        val envBackgrounds = ReadingWorld.entries.map {
-            ReadingWorldCatalog.resolve(it, AppThemeMode.LIGHT, EnvironmentTimePhase.DAY).envColors.background
-        }.toSet()
-
-        assertEquals(4, darkBackgrounds.size)
-        assertEquals(4, envBackgrounds.size)
+        assertEquals(4, lockedBackgrounds.size)
 
         for (world in ReadingWorld.entries) {
+            val preview = ReadingWorldCatalog.resolveWorldPreview(world, EnvironmentTimePhase.NIGHT)
+            assertTrue(preview.colors.isDark)
             val preset = ReadingWorldCatalog.defaultSoundscapeFor(world)
             assertTrue(preset.isNotEmpty())
             assertTrue(preset.any { it.enabledByDefault })

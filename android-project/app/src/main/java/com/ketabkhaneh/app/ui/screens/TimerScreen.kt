@@ -62,7 +62,8 @@ fun TimerScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("تایمر مطالعه", style = MaterialTheme.typography.headlineMedium, color = c.primaryText)
                 Text(
-                    "${worldConfig.world.titleFa} · ${worldConfig.effectiveTimeLabelFa}",
+                    worldConfig.world?.let { "${it.titleFa} · ${worldConfig.effectiveTimeLabelFa}" }
+                        ?: worldConfig.effectiveTimeLabelFa,
                     style = MaterialTheme.typography.labelMedium,
                     color = c.secondaryText
                 )

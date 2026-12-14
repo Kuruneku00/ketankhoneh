@@ -19,7 +19,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class AppPreferences(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
-    val readingWorld: ReadingWorld = ReadingWorld.MAGICAL_LIBRARY,
+    val activeReadingWorld: ReadingWorld? = null,
     val lastEnvironmentTimePhase: EnvironmentTimePhase = EnvironmentTimePhase.NIGHT,
     val animationIntensity: AnimationIntensity = AnimationIntensity.FULL,
     val worldAnimationsEnabled: Boolean = true,
@@ -51,7 +51,11 @@ data class AppPreferences(
     val reducedMotion: Boolean = false,
     val highContrast: Boolean = false,
     val hiddenHomeSectionsCsv: String = ""
-)
+) {
+    val isImmersiveWorldActive: Boolean get() = activeReadingWorld != null
+    val isThemeLocked: Boolean get() = activeReadingWorld != null
+    val soundscapeWorld: ReadingWorld get() = activeReadingWorld ?: ReadingWorld.MAGICAL_LIBRARY
+}
 
 fun defaultEnabledMapFor(world: ReadingWorld): Map<AmbientSoundId, Boolean> {
     val preset = ReadingWorldCatalog.defaultSoundscapeFor(world).associateBy { it.soundId }
@@ -67,7 +71,7 @@ class AppPreferencesDataStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val READING_WORLD = stringPreferencesKey("reading_world")
+        val ACTIVE_READING_WORLD = stringPreferencesKey("active_reading_world")
         val LAST_ENV_TIME_PHASE = stringPreferencesKey("last_env_time_phase")
         val ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
         val WORLD_ANIMATIONS = booleanPreferencesKey("world_animations_enabled")
@@ -101,9 +105,13 @@ class AppPreferencesDataStore(private val context: Context) {
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
-        val world = runCatching {
-            ReadingWorld.valueOf(prefs[Keys.READING_WORLD] ?: ReadingWorld.MAGICAL_LIBRARY.name)
-        }.getOrDefault(ReadingWorld.MAGICAL_LIBRARY)
+        val rawWorld = prefs[Keys.ACTIVE_READING_WORLD]
+        val activeWorld: ReadingWorld? = if (rawWorld.isNullOrBlank() || rawWorld == "NONE") {
+            null
+        } else {
+            runCatching { ReadingWorld.valueOf(rawWorld) }.getOrNull()
+        }
+        val soundWorld = activeWorld ?: ReadingWorld.MAGICAL_LIBRARY
 
         val legacyAnimations = prefs[Keys.WORLD_ANIMATIONS] ?: true
         val intensity = runCatching {
@@ -119,7 +127,7 @@ class AppPreferencesDataStore(private val context: Context) {
 
         AppPreferences(
             themeMode = runCatching { AppThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "DARK") }.getOrDefault(AppThemeMode.DARK),
-            readingWorld = world,
+            activeReadingWorld = activeWorld,
             lastEnvironmentTimePhase = envTimePhase,
             animationIntensity = intensity,
             worldAnimationsEnabled = intensity != AnimationIntensity.OFF,
@@ -130,8 +138,8 @@ class AppPreferencesDataStore(private val context: Context) {
             ambientAudioPlaying = false,
             ambientAudioMuted = prefs[Keys.AMBIENT_MUTED] ?: false,
             ambientMasterVolume = (prefs[Keys.AMBIENT_MASTER_VOLUME] ?: 0.7f).coerceIn(0f, 1f),
-            soundChannelEnabled = decodeEnabledMap(prefs[Keys.SOUND_CHANNEL_ENABLED], world),
-            soundChannelVolume = decodeVolumeMap(prefs[Keys.SOUND_CHANNEL_VOLUME], world),
+            soundChannelEnabled = decodeEnabledMap(prefs[Keys.SOUND_CHANNEL_ENABLED], soundWorld),
+            soundChannelVolume = decodeVolumeMap(prefs[Keys.SOUND_CHANNEL_VOLUME], soundWorld),
             usePersianDigits = prefs[Keys.PERSIAN_DIGITS] ?: true,
             use24HourClock = prefs[Keys.CLOCK_24H] ?: true,
             fontScale = prefs[Keys.FONT_SCALE] ?: 1.0f,
@@ -155,14 +163,27 @@ class AppPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        context.dataStore.edit { prefs ->
+            val rawWorld = prefs[Keys.ACTIVE_READING_WORLD]
+            val hasActiveWorld = !rawWorld.isNullOrBlank() && rawWorld != "NONE" &&
+                runCatching { ReadingWorld.valueOf(rawWorld) }.isSuccess
+            if (!hasActiveWorld) {
+                prefs[Keys.THEME_MODE] = mode.name
+            }
+        }
     }
 
-    suspend fun setReadingWorldWithPreset(world: ReadingWorld) {
+    suspend fun setReadingWorldWithPreset(world: ReadingWorld?) {
+        if (world == null) {
+            context.dataStore.edit {
+                it[Keys.ACTIVE_READING_WORLD] = "NONE"
+            }
+            return
+        }
         val enabledMap = defaultEnabledMapFor(world)
         val volumeMap = defaultVolumeMapFor(world)
         context.dataStore.edit {
-            it[Keys.READING_WORLD] = world.name
+            it[Keys.ACTIVE_READING_WORLD] = world.name
             it[Keys.SOUND_CHANNEL_ENABLED] = encodeEnabledMap(enabledMap)
             it[Keys.SOUND_CHANNEL_VOLUME] = encodeVolumeMap(volumeMap)
         }

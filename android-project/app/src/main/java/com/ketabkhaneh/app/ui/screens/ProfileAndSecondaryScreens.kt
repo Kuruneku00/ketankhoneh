@@ -1141,6 +1141,7 @@ fun SettingsScreen(
     prefs: AppPreferences,
     pdfStorageBytes: Long = 0L,
     onToggleTheme: () -> Unit,
+    onLeaveReadingWorld: () -> Unit,
     onTogglePersianDigits: (Boolean) -> Unit,
     onFontScaleChange: (Float) -> Unit,
     onToggleReminder: (Boolean) -> Unit,
@@ -1181,18 +1182,50 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("حالت نمایش: ${prefs.themeMode.labelFa}", color = c.primaryText)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (prefs.isThemeLocked) {
+                                "ظاهر فعال: ${prefs.activeReadingWorld?.titleFa ?: ""}"
+                            } else {
+                                "حالت نمایش: ${prefs.themeMode.labelFa}"
+                            },
+                            color = c.primaryText
+                        )
+                        if (prefs.isThemeLocked) {
+                            Text(
+                                text = "این محیط دارای ظاهر اختصاصی و ثابت است.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.primaryGold
+                            )
+                        }
+                    }
                     Button(
                         onClick = onToggleTheme,
-                        colors = ButtonDefaults.buttonColors(containerColor = c.primaryGold, contentColor = c.background)
-                    ) { Text("تغییر پوسته") }
+                        enabled = !prefs.isThemeLocked,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.primaryGold,
+                            contentColor = c.background,
+                            disabledContainerColor = c.elevatedSurface,
+                            disabledContentColor = c.secondaryText.copy(alpha = 0.6f)
+                        )
+                    ) { Text(if (prefs.isThemeLocked) "قفل‌شده" else "تغییر پوسته") }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "ظاهر عمومی برنامه مستقل از هویت بصری دنیای مطالعه عمل می‌کند.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = c.secondaryText
-                )
+                if (prefs.isThemeLocked) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onLeaveReadingWorld,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("بازگشت به ظاهر عادی برنامه (${prefs.themeMode.labelFa})", color = c.primaryGold)
+                    }
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "حالت عادی برنامه از پوسته ${prefs.themeMode.labelFa} استفاده می‌کند.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.secondaryText
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Text("اندازه فونت: ${(prefs.fontScale * 100).toInt()}٪", color = c.secondaryText)
                 Slider(
