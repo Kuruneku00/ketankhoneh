@@ -408,7 +408,7 @@ private fun ImportPdfDialog(
     val formattedSize = remember(inspection.sizeBytes, usePersianDigits) {
         val mb = inspection.sizeBytes / (1024f * 1024f)
         if (mb >= 1f) {
-            "${PersianDigits.formatNumber(String.format("%.1f", mb), usePersianDigits)} مگابایت"
+            "${PersianDigits.formatDecimal(mb, 1, usePersianDigits)} مگابایت"
         } else {
             val kb = (inspection.sizeBytes / 1024L).coerceAtLeast(1L)
             "${PersianDigits.formatNumber(kb.toInt(), usePersianDigits)} کیلوبایت"

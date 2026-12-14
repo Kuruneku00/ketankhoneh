@@ -1,6 +1,7 @@
 package com.ketabkhaneh.app.core
 
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 /**
@@ -90,6 +91,11 @@ object PersianDigits {
     fun formatNumber(value: Number, usePersianDigits: Boolean = true): String {
         val str = value.toString()
         return if (usePersianDigits) toPersian(str) else str
+    }
+
+    fun formatDecimal(value: Number, decimals: Int = 1, usePersianDigits: Boolean = true): String {
+        val raw = String.format(Locale.US, "%.${decimals.coerceAtLeast(0)}f", value.toDouble())
+        return if (usePersianDigits) toPersian(raw) else raw
     }
 
     fun formatDuration(totalMinutes: Int, usePersianDigits: Boolean = true): String {

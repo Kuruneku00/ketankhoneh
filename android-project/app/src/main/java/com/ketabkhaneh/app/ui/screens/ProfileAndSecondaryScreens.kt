@@ -110,6 +110,7 @@ fun ProfileScreen(
     onOpenDiary: () -> Unit
 ) {
     val c = LocalKetabkhanehColors.current
+    val isModernStyle = (activeProfile?.presentationStyle ?: LocalProfileStyle.current) == ProfilePresentationStyle.MODERN
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
     var deletingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
@@ -143,9 +144,6 @@ fun ProfileScreen(
             }
 
             Spacer(Modifier.height(16.dp))
-
-            val activeStyle = activeProfile?.presentationStyle ?: LocalProfileStyle.current
-            val isModernStyle = activeStyle == ProfilePresentationStyle.MODERN
 
             if (isModernStyle) {
                 ModernProfileHeaderCard(
@@ -198,7 +196,6 @@ fun ProfileScreen(
         }
 
         if (allProfiles.isNotEmpty()) {
-            val isModernStyle = (activeProfile?.presentationStyle ?: LocalProfileStyle.current) == ProfilePresentationStyle.MODERN
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -318,7 +315,6 @@ fun ProfileScreen(
         }
 
         item {
-            val isModernStyle = (activeProfile?.presentationStyle ?: LocalProfileStyle.current) == ProfilePresentationStyle.MODERN
             val menuItems = listOf(
                 Triple("اهداف و چالش‌ها", Icons.Outlined.TrackChanges, onOpenGoals),
                 Triple("آمار و تحلیل‌ها", Icons.Outlined.BarChart, onOpenStats),
@@ -1154,7 +1150,7 @@ fun SettingsScreen(
         if (pdfStorageBytes <= 0L) "${PersianDigits.formatNumber(0, prefs.usePersianDigits)} کیلوبایت"
         else {
             val mb = pdfStorageBytes / (1024f * 1024f)
-            if (mb >= 1f) "${PersianDigits.formatNumber(String.format("%.1f", mb), prefs.usePersianDigits)} مگابایت"
+            if (mb >= 1f) "${PersianDigits.formatDecimal(mb, 1, prefs.usePersianDigits)} مگابایت"
             else "${PersianDigits.formatNumber((pdfStorageBytes / 1024L).coerceAtLeast(1L).toInt(), prefs.usePersianDigits)} کیلوبایت"
         }
     }

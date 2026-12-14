@@ -17,6 +17,7 @@ import com.ketabkhaneh.app.search.SearchResultsBundle
 import com.ketabkhaneh.app.settings.AppPreferences
 import com.ketabkhaneh.app.settings.AppPreferencesDataStore
 import com.ketabkhaneh.app.worker.ReadingReminderWorker
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -32,6 +33,7 @@ data class TimerUiState(
     val pendingSessionConfirmation: Boolean = false
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = KetabkhanehDatabase.getInstance(application)

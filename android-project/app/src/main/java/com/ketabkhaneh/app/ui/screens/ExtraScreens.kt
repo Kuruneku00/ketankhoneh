@@ -73,7 +73,7 @@ fun BookDetailScreen(
         if (book.pdfFileSizeBytes <= 0L) null
         else {
             val mb = book.pdfFileSizeBytes / (1024f * 1024f)
-            if (mb >= 1f) "${PersianDigits.formatNumber(String.format("%.1f", mb), prefs.usePersianDigits)} مگابایت"
+            if (mb >= 1f) "${PersianDigits.formatDecimal(mb, 1, prefs.usePersianDigits)} مگابایت"
             else "${PersianDigits.formatNumber((book.pdfFileSizeBytes / 1024L).coerceAtLeast(1L).toInt(), prefs.usePersianDigits)} کیلوبایت"
         }
     }

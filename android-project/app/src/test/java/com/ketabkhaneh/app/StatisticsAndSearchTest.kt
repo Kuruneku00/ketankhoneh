@@ -69,6 +69,12 @@ class StatisticsAndSearchTest {
     }
 
     @Test
+    fun persianDigitsFormatsDecimalsCorrectly() {
+        assertEquals("۲.۵", PersianDigits.formatDecimal(2.46f, 1, true))
+        assertEquals("2.5", PersianDigits.formatDecimal(2.46f, 1, false))
+    }
+
+    @Test
     fun libraryFiltersReturnExactSubsetsForAllOptions() {
         val books = listOf(
             BookEntity(id = 1, profileId = 1, libraryId = 1, title = "بوف کور", status = ReadingStatus.CURRENTLY_READING),
