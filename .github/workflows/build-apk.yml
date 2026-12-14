@@ -1,8 +1,8 @@
-
 name: Build Ketabkhaneh APK
 
 on:
   workflow_dispatch:
+
   push:
     branches:
       - main
@@ -47,17 +47,22 @@ jobs:
             "build-tools;35.0.0"
 
       - name: Verify Android SDK
-        run: |
-          sdkmanager --list_installed
+        run: sdkmanager --list_installed
 
       - name: Build Debug APK
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
         run: |
-          gradle --no-daemon --stacktrace assembleDebug
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          ls -lh "$APK"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ketabkhaneh-debug-apk
-          path: android-project/app/build/outputs/apk/debug/*.apk
+          name: Ketabkhaneh-APK
+          path: android-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
